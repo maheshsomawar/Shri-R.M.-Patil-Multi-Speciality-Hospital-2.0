@@ -5,6 +5,35 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Shri R.M. Patil Multi Speciality Hospital &amp; Trauma Care | Chakur, Latur</title>
   <meta name="description" content="Shri R.M. Patil Multi Speciality Hospital &amp; Trauma Care, Chakur, Dist. Latur. 24x7 Emergency, Orthopaedics, Maternity, Dental &amp; General Medicine. Book appointments online or check status from home." />
+  <link rel="canonical" href="https://shrirmppatilhospital.in/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:locale" content="en_IN" />
+  <meta property="og:title" content="Shri R.M. Patil Multi Speciality Hospital &amp; Trauma Care | Chakur, Latur" />
+  <meta property="og:description" content="24x7 Emergency &amp; Trauma Care, Orthopaedics, Obstetrics &amp; Gynaecology, Dental Surgery, General Medicine, and Shiv Medical Stores in Chakur, Dist. Latur. Book appointments online or check status from home." />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "Hospital",
+    "name": "Shri R.M. Patil Multi Speciality Hospital & Trauma Care",
+    "url": "https://shrirmppatilhospital.in/",
+    "telephone": ["+91-2381-299133", "+91-9421762599"],
+    "address": {
+      "@type": "PostalAddress",
+      "streetAddress": "Manu-Madhav Plaza, SBI Bank Building, Near Old Bus Stand",
+      "addressLocality": "Chakur",
+      "addressRegion": "Maharashtra",
+      "addressCountry": "IN"
+    },
+    "openingHours": "Mo-Su 00:00-23:59",
+    "medicalSpecialty": ["Orthopedic", "Obstetric", "Gynecologic", "Dentistry", "PrimaryCare", "Emergency"],
+    "employee": [
+      {"@type": "Physician", "name": "Dr. Rohan Patil", "medicalSpecialty": "Orthopedic", "description": "MBBS, MD, D.Ortho, DNB (Ortho)"},
+      {"@type": "Physician", "name": "Dr. Rahul Patil", "medicalSpecialty": "Obstetric", "description": "MBBS, DGO, DNB (Obs & Gyn)"},
+      {"@type": "Physician", "name": "Dr. Manjusha Patil", "medicalSpecialty": "Dentistry", "description": "BDS"},
+      {"@type": "Physician", "name": "Dr. Snehal Patil", "medicalSpecialty": "PrimaryCare", "description": "MBBS"}
+    ]
+  }
+  </script>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 64 64%27%3E%3Crect width=%2764%27 height=%2764%27 rx=%2716%27 fill=%27%2300768A%27/%3E%3Cpath d=%27M27 14h10v13h13v10H37v13H27V37H14V27h13z%27 fill=%27%23fff%27/%3E%3C/svg%3E" />
   <link rel="preload" href="/assets/site.v1.css" as="style" />
   <link rel="stylesheet" href="/assets/site.v1.css" />
@@ -14,6 +43,7 @@
   <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Playfair+Display:ital,wght@0,700;1,700&display=swap" /></noscript>
 </head>
 <body id="top">
+  <a href="#main-content" class="skip-link">Skip to main content</a>
 
   <!-- Sticky Header with Coral Emergency Pills & Exact 6-Item Patient Nav -->
   <header class="no-print site-header">
@@ -69,7 +99,7 @@
     </nav>
   </header>
 
-  <main>
+  <main id="main-content">
     <!-- Hero Section (Editorial Layout in Ocean-Teal & Gold Palette — Instant Text LCP) -->
     <section class="no-print hero-sec">
       <div class="wrap">
@@ -243,6 +273,18 @@
           <span class="sec-tag">Experienced Medical Team</span>
           <h2 class="sec-title">Our Specialist Doctors</h2>
           <p class="sec-sub">Select a specialist below to book your OPD appointment directly.</p>
+        </div>
+        <div class="doc-search-bar">
+          <label for="doctor-search" class="sr-only">Search doctors by name or specialty</label>
+          <input type="search" id="doctor-search" placeholder="Search doctor by name, degree, or specialty..." />
+          <label for="doctor-dept-filter" class="sr-only">Filter by department</label>
+          <select id="doctor-dept-filter">
+            <option value="">All Departments</option>
+            <option value="Orthopaedics">Orthopaedics</option>
+            <option value="Obstetrics">Obstetrics &amp; Gynaecology</option>
+            <option value="Dental">Dental Surgery</option>
+            <option value="General Medicine">General Medicine</option>
+          </select>
         </div>
         <div id="doctors-grid" class="docs-grid"></div>
       </div>
@@ -429,6 +471,39 @@
       </div>
     </section>
 
+    <!-- Frequently Asked Questions (Zero-JS Accessible Accordion) -->
+    <section id="faq" class="no-print sec" style="background:#f8fafc;border-top:1px solid #e2e8f0">
+      <div class="wrap">
+        <div class="sec-head">
+          <span class="sec-tag">Patient Information</span>
+          <h2 class="sec-title">Frequently Asked Questions</h2>
+          <p class="sec-sub">Quick answers about booking, emergency care, online payments, and hospital facilities.</p>
+        </div>
+        <div class="faq-list">
+          <details class="faq-item" open>
+            <summary>Do I need to create an account or password to book an appointment?</summary>
+            <p>No. You can book an OPD appointment directly from this page in under a minute. Once confirmed by our server, you receive a unique Appointment Number (e.g. <code>APT-YYYYMMDD-NNN</code>) and SMS confirmation.</p>
+          </details>
+          <details class="faq-item">
+            <summary>How can I check my appointment status from home?</summary>
+            <p>Open the <strong>Check Appointment from Home</strong> tab above and enter both your Appointment Number and your registered 10-digit mobile number. For your privacy, both details must match and medical notes are never shown publicly.</p>
+          </details>
+          <details class="faq-item">
+            <summary>What should I do in a medical emergency or road accident?</summary>
+            <p><strong>Do not wait to fill out an online form for emergencies.</strong> Call our 24&times;7 Emergency &amp; Trauma Helpline immediately at <a href="tel:02381299133" style="color:#00768A;font-weight:700">02381-299133</a> or <a href="tel:+919421762599" style="color:#00768A;font-weight:700">94217 62599</a>, or come directly to Manu-Madhav Plaza, Near Old Bus Stand, Chakur.</p>
+          </details>
+          <details class="faq-item">
+            <summary>How do online consultation payments and cancellations work?</summary>
+            <p>Online OPD bookings use secure online payment (UPI / Card / NetBanking). If you need to cancel at least 2 hours before your slot or if a doctor is called into an emergency trauma procedure, call our reception desk for a free reschedule or refund within 5&ndash;7 working days.</p>
+          </details>
+          <details class="faq-item">
+            <summary>Is there an in-house pharmacy and diagnostic lab at the hospital?</summary>
+            <p>Yes. <strong>Shiv Medical Stores</strong> (Mo. <a href="tel:+918421307374" style="color:#00768A;font-weight:700">84213 07374</a>) and our diagnostic pathology lab are located on-site for quick access to prescribed medicines and lab tests.</p>
+          </details>
+        </div>
+      </div>
+    </section>
+
     <!-- Location, Facilities Image (Responsive WebP + Lazy Loaded) & Quick Actions -->
     <section id="contact" class="no-print sec">
       <div class="wrap">
@@ -459,6 +534,7 @@
             <div class="pill-bar-grid">
               <button type="button" id="cta-book-pill" class="action-pill tile-gold"><span>Book Appointment</span><span>&rarr;</span></button>
               <button type="button" id="cta-check-pill" class="action-pill tile-rose"><span>Check Appointment</span><span>&rarr;</span></button>
+              <a href="https://www.google.com/maps/search/?api=1&amp;query=Shri+R.M.+Patil+Multi+Speciality+Hospital+Manu+Madhav+Plaza+Chakur+Latur+Maharashtra" target="_blank" rel="noopener noreferrer" class="action-pill tile-sky" style="grid-column:1/-1"><span>Get Directions on Google Maps (Chakur, Latur)</span><span>&rarr;</span></a>
             </div>
           </div>
 
@@ -549,6 +625,7 @@
       <button type="button" id="ok-privacy-modal" class="btn-submit-teal" style="margin-top:12px">Close</button>
     </div>
   </div>
+
 
   <!-- Refund & Cancellation Policy Modal (Razorpay KYC Compliance) -->
   <div id="refund-modal" class="hidden modal-bg" role="dialog" aria-modal="true" aria-labelledby="refund-title">

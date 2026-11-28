@@ -93,6 +93,11 @@
   var privacyModal = document.getElementById('privacy-modal');
   var refundModal = document.getElementById('refund-modal');
   var termsModal = document.getElementById('terms-modal');
+  if (privacyModal) {
+    document.getElementById('open-privacy-btn').addEventListener('click', function () { privacyModal.classList.remove('hidden'); });
+    document.getElementById('close-privacy-modal').addEventListener('click', function () { privacyModal.classList.add('hidden'); });
+    document.getElementById('ok-privacy-modal').addEventListener('click', function () { privacyModal.classList.add('hidden'); });
+  }
   if (refundModal) {
     document.getElementById('open-refund-btn').addEventListener('click', function () { refundModal.classList.remove('hidden'); });
     document.getElementById('close-refund-modal').addEventListener('click', function () { refundModal.classList.add('hidden'); });
@@ -105,7 +110,8 @@
   }
 
   function launchRazorpayCheckoutIfLive(pay, appt, patientName, mobile) {
-    if (!pay || !pay.provider_order_id || String(pay.provider_order_id).indexOf('order_local_') === 0) return;
+    var orderId = pay && (pay.provider_order_id || pay.razorpay_order_id);
+    if (!orderId || String(orderId).indexOf('order_local_') === 0) return;
     fetch('/api/payments/config', { credentials: 'same-origin' })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (cfg) {
@@ -114,11 +120,11 @@
           if (!window.Razorpay) return;
           var rzp = new window.Razorpay({
             key: cfg.key_id,
-            amount: Number(pay.amount_inr || 500) * 100,
+            amount: Number((pay && pay.amount_inr) || 500) * 100,
             currency: 'INR',
             name: 'Shri R.M. Patil Multi Speciality Hospital',
             description: 'OPD Consultation (' + (appt.appointment_number || '') + ')',
-            order_id: pay.provider_order_id,
+            order_id: orderId,
             prefill: { name: patientName, contact: mobile },
             theme: { color: '#00768A' },
             handler: function (resp) {
@@ -127,7 +133,7 @@
                 headers: { 'Content-Type': 'application/json' },
                 credentials: 'same-origin',
                 body: JSON.stringify({
-                  order_id: resp.razorpay_order_id || pay.provider_order_id,
+                  order_id: resp.razorpay_order_id || orderId,
                   payment_id: resp.razorpay_payment_id,
                   signature: resp.razorpay_signature
                 })
@@ -136,7 +142,7 @@
                   if (out.ok) {
                     var p = out.data.payment || {};
                     document.getElementById('conf-payment').textContent =
-                      '\u20B9' + (p.amount_inr || pay.amount_inr || 500) + ' \u2014 Online UPI / Card (PAID' +
+                      '\u20B9' + (p.amount_inr || (pay && pay.amount_inr) || 500) + ' \u2014 Online UPI / Card (PAID' +
                       (p.receipt_number ? ' · ' + p.receipt_number : '') + ')';
                   }
                 });
@@ -154,16 +160,38 @@
       .catch(function () {});
   }
 
-  document.getElementById('open-privacy-btn').addEventListener('click', function () { privacyModal.classList.remove('hidden'); });
-  document.getElementById('close-privacy-modal').addEventListener('click', function () { privacyModal.classList.add('hidden'); });
-  document.getElementById('ok-privacy-modal').addEventListener('click', function () { privacyModal.classList.add('hidden'); });
-
   function updateFeeBadge() {
     document.getElementById('live-fee-badge').textContent = '\u20B9' + (DEPT_TO_FEE[deptSelect.value] || 500);
   }
 
+
+  var loadedDoctors = VERIFIED_DOCTORS.slice();
+  function filterDoctors() {
+    var q = (document.getElementById('doctor-search') ? document.getElementById('doctor-search').value : '').trim().toLowerCase();
+    var dept = (document.getElementById('doctor-dept-filter') ? document.getElementById('doctor-dept-filter').value : '').trim().toLowerCase();
+    var filtered = loadedDoctors.filter(function (doc) {
+      var mappedDept = Object.keys(DEPT_TO_USER).find(function (k) { return DEPT_TO_USER[k] === doc.username; }) || '';
+      var hay = ((doc.full_name || '') + ' ' + (doc.specialization || doc.specialty || '') + ' ' + (doc.qualification || '') + ' ' + (doc.department || '') + ' ' + (doc.department_name || '') + ' ' + (doc.department_code || '') + ' ' + mappedDept).toLowerCase();
+      if (dept && hay.indexOf(dept) === -1) return false;
+      if (q && hay.indexOf(q) === -1) return false;
+      return true;
+    });
+    renderDoctors(filtered);
+  }
+  var docSearchEl = document.getElementById('doctor-search');
+  var docDeptEl = document.getElementById('doctor-dept-filter');
+  var docDebounce = null;
+  if (docSearchEl) {
+    docSearchEl.addEventListener('input', function () {
+      clearTimeout(docDebounce);
+      docDebounce = setTimeout(filterDoctors, 120);
+    });
+  }
+  if (docDeptEl) docDeptEl.addEventListener('change', filterDoctors);
+
   function renderDoctors(doctorsList) {
     var grid = document.getElementById('doctors-grid');
+    if (!doctorsList.length) { grid.innerHTML = '<div style="grid-column:1/-1;text-align:center;padding:24px;color:#64748b;font-size:14px">No matching doctors found. Try clearing your search filter.</div>'; return; }
     grid.innerHTML = doctorsList.map(function (doc) {
       var deptVal = doc.department || Object.keys(DEPT_TO_USER).find(function (k) { return DEPT_TO_USER[k] === doc.username; }) || '';
       var initials = (doc.full_name || 'DR').replace(/^Dr\.\s*/i, '').split(/\s+/).map(function (w) { return w[0]; }).join('').slice(0, 2).toUpperCase();
@@ -438,7 +466,7 @@
     .then(function (info) {
       if (!info) return;
       if (info.today_ist) { dateInput.min = info.today_ist; dateInput.value = info.today_ist; }
-      if (Array.isArray(info.doctors) && info.doctors.length) renderDoctors(info.doctors);
+      if (Array.isArray(info.doctors) && info.doctors.length) { loadedDoctors = info.doctors; filterDoctors(); }
     })
     .catch(function () {})
     .finally(loadSlots);
