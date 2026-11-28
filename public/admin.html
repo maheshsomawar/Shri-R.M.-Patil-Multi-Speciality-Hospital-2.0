@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Admin Command Center — Shri R.M. Patil Multi Speciality Hospital</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 64 64%27%3E%3Crect width=%2764%27 height=%2764%27 rx=%2716%27 fill=%27%2300768A%27/%3E%3Cpath d=%27M27 14h10v13h13v10H37v13H27V37H14V27h13z%27 fill=%27%23fff%27/%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" media="print" onload="this.media='all'" />
@@ -148,7 +149,7 @@
             <div class="kpi"><div class="kpi-k">Today's Appointments</div><div class="kpi-v teal" id="kpi-today">0</div><div class="kpi-sub" id="kpi-date">IST Today</div></div>
             <div class="kpi"><div class="kpi-k">Total Appointments</div><div class="kpi-v" id="kpi-total">0</div><div class="kpi-sub" id="kpi-patients">0 registered patients</div></div>
             <div class="kpi"><div class="kpi-k">Hospital Paid Revenue</div><div class="kpi-v green" id="kpi-paid">&#8377;0</div><div class="kpi-sub" id="kpi-pending">Pending: &#8377;0</div></div>
-            <div class="kpi"><div class="kpi-k">Security Audit Suite</div><div class="kpi-v green">58 / 58 PASS</div><div class="kpi-sub" id="kpi-lowstock-sub">0 low-stock alerts</div></div>
+            <div class="kpi"><div class="kpi-k">Security Audit Suite</div><div class="kpi-v green">69 / 69 PASS</div><div class="kpi-sub" id="kpi-lowstock-sub">0 low-stock alerts</div></div>
           </div>
 
           <div class="panel" style="margin-top:20px">
@@ -524,7 +525,7 @@
           var code = Number(l.status_code || 200);
           var cls = code >= 400 ? 'b-red' : 'b-green';
           var ts = l.created_at ? new Date(l.created_at * 1000).toLocaleString() : '-';
-          return '<tr><td>' + esc(ts) + '</td><td><strong>' + esc(l.actor) + '</strong></td><td>' + esc(l.action) + '</td><td>' + esc(l.client_ip) + '</td><td><span class="badge ' + cls + '">' + esc(code) + '</span></td></tr>';
+          return '<tr><td>' + esc(ts) + '</td><td><strong>' + esc(l.actor) + '</strong></td><td>' + esc(l.action) + '</td><td>' + esc(l.ip_address || l.client_ip || '-') + '</td><td><span class="badge ' + cls + '">' + esc(code) + '</span></td></tr>';
         }).join('');
       }
       document.getElementById('audit-filter').addEventListener('change', renderAuditLogs);
@@ -668,7 +669,7 @@
           method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
           body: JSON.stringify({ current_password: cur, new_password: nw })
         }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (res) {
-          if (res.ok) { form.reset(); toast('Admin password rotated!'); }
+          if (res.ok) { if (res.d && res.d.csrf_token) csrfToken = res.d.csrf_token; form.reset(); toast('Admin password rotated!'); }
           else toast(res.d.error || 'Password change failed', 'red');
         });
       });

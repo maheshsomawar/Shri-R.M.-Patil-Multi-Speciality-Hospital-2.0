@@ -191,10 +191,27 @@ class HospitalDB:
     def get_user_by_username(self, username: str) -> Optional[Dict[str, Any]]:
         with self._connect() as conn:
             row = conn.execute(
-                "SELECT id, username, full_name, role, department, password_hash, COALESCE(active, 1) AS active FROM users WHERE username = ?",
+                "SELECT id, username, full_name, role, department, password_hash, COALESCE(active, 1) AS active, COALESCE(session_epoch, 1) AS session_epoch FROM users WHERE username = ?",
                 (username,),
             ).fetchone()
             return dict(row) if row else None
+
+    def get_user_auth_state(self, username: str) -> Optional[Dict[str, Any]]:
+        """Lightweight lookup of active status and session_epoch for instant token revocation."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT role, COALESCE(active, 1) AS active, COALESCE(session_epoch, 1) AS session_epoch FROM users WHERE username = ?",
+                (username,),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def doctor_exists_active(self, doctor_username: str) -> bool:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM doctors WHERE username = ? AND active = 1",
+                (doctor_username,),
+            ).fetchone()
+            return row is not None
 
     def _compute_working_slots(self, conn: sqlite3.Connection, doctor_username: str, target_date: str) -> Tuple[List[str], Optional[str]]:
         holiday = conn.execute(
@@ -995,7 +1012,7 @@ class HospitalDB:
                     """
                     UPDATE appointments
                     SET status = 'cancelled'
-                    WHERE id = ? AND (patient_code = ? OR mobile = ?) AND status != 'completed'
+                    WHERE id = ? AND (patient_code = ? OR mobile = ?) AND status NOT IN ('completed', 'cancelled')
                     """,
                     (appointment_id, patient_code, mobile),
                 )
@@ -1558,7 +1575,10 @@ class HospitalDB:
                 if not row:
                     return False
                 conn.execute("UPDATE password_reset_tokens SET used = 1 WHERE username = ? AND used = 0", (username,))
-                conn.execute("UPDATE users SET password_hash = ? WHERE username = ?", (new_hash, username))
+                conn.execute(
+                    "UPDATE users SET password_hash = ?, session_epoch = COALESCE(session_epoch, 1) + 1 WHERE username = ?",
+                    (new_hash, username),
+                )
                 return True
 
     def list_nurse_roster_and_alerts(self) -> Dict[str, Any]:
@@ -1809,7 +1829,10 @@ class HospitalDB:
                     return False, "not_found"
                 if not verify_password(current_password, row["password_hash"]):
                     return False, "wrong_current"
-                conn.execute("UPDATE users SET password_hash = ? WHERE id = ?", (new_hash, row["id"]))
+                conn.execute(
+                    "UPDATE users SET password_hash = ?, session_epoch = COALESCE(session_epoch, 1) + 1 WHERE id = ?",
+                    (new_hash, row["id"]),
+                )
                 conn.execute("UPDATE password_reset_tokens SET used = 1 WHERE username = ? AND used = 0", (username,))
                 return True, "ok"
 
@@ -1863,7 +1886,7 @@ class HospitalDB:
         with self._booking_lock:
             with self._connect() as conn:
                 cur = conn.execute(
-                    "UPDATE users SET password_hash = ? WHERE username = ? AND role != 'patient'",
+                    "UPDATE users SET password_hash = ?, session_epoch = COALESCE(session_epoch, 1) + 1 WHERE username = ? AND role != 'patient'",
                     (new_hash, username),
                 )
                 if cur.rowcount <= 0:
@@ -1872,14 +1895,19 @@ class HospitalDB:
                 return True
 
     def admin_set_user_active(self, username: str, active: bool) -> bool:
-        """Enable or disable an individual staff user login."""
+        """Enable or disable an individual staff user login and revoke active sessions immediately."""
         val = 1 if active else 0
-        with self._connect() as conn:
-            cur = conn.execute(
-                "UPDATE users SET active = ? WHERE username = ? AND role != 'patient'",
-                (val, username),
-            )
-            return cur.rowcount > 0
+        with self._booking_lock:
+            with self._connect() as conn:
+                cur = conn.execute(
+                    "UPDATE users SET active = ?, session_epoch = COALESCE(session_epoch, 1) + 1 WHERE username = ? AND role != 'patient'",
+                    (val, username),
+                )
+                if cur.rowcount <= 0:
+                    return False
+                if not active:
+                    conn.execute("UPDATE password_reset_tokens SET used = 1 WHERE username = ? AND used = 0", (username,))
+                return True
 
     def list_ipd_beds(self, doctor_scope: Optional[str] = None) -> Dict[str, Any]:
         """Return IPD beds with ward occupancy summary (cross-doctor patient PII masked when doctor-scoped)."""

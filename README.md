@@ -1,6 +1,6 @@
 # Shri R.M. Patil Multi Speciality Hospital & Trauma Care — HMS 2.0
 
-Zero-dependency **Python 3.11 + SQLite WAL + Bounded ThreadPool** full-stack Hospital Website and Hospital Management System featuring a fast isolated bilingual (`EN / मराठी`) Patient Homepage (`/`), Check Appointment from Home (`POST /api/appointments/check`), online-only booking with `Idempotency-Key` replay guard & WhatsApp opt-in, non-sensitive QR code check-in, standalone Patient Portal (`/patient`), role-strict Staff & Doctor Portal (`/staff` with IPD Ward & Bed Management, SMS/WhatsApp dispatch, `Ctrl+K` Command Palette + per-user password rotation), Hospital Admin User & Audit Command Center (`/admin`), automated **65-point security audit**, **10 SQLite index checks**, and **100–1,500 concurrent-user load testing**.
+Zero-dependency **Python 3.11 + SQLite WAL + Bounded ThreadPool** full-stack Hospital Website and Hospital Management System featuring a fast isolated bilingual (`EN / मराठी`) Patient Homepage (`/`), Check Appointment from Home (`POST /api/appointments/check`), online-only booking with `Idempotency-Key` replay guard & WhatsApp opt-in, non-sensitive QR code check-in, standalone Patient Portal (`/patient`), role-strict Staff & Doctor Portal (`/staff` with IPD Ward & Bed Management, SMS/WhatsApp dispatch, `Ctrl+K` Command Palette + per-user password rotation), Hospital Admin User & Audit Command Center (`/admin`), automated **69-point security audit**, **10 SQLite index checks**, and **100–1,500 concurrent-user load testing**.
 
 ## Quick Start (Windows 11 / Linux / macOS)
 
@@ -16,7 +16,7 @@ Zero-dependency **Python 3.11 + SQLite WAL + Bounded ThreadPool** full-stack Hos
    ```powershell
    python migrations.py
    ```
-4. Run query-plan checks, the 65-point security audit, and load tests:
+4. Run query-plan checks, the 69-point security audit, and load tests:
    ```powershell
    python db_optimize.py
    python security_audit.py
@@ -34,7 +34,7 @@ Zero-dependency **Python 3.11 + SQLite WAL + Bounded ThreadPool** full-stack Hos
    * **Hospital Admin Command Center:** `http://127.0.0.1:8080/admin` (strictly Admin-only: analytics, individual staff logins & passwords, audit logs)
    * **Custom 404 Page:** `http://127.0.0.1:8080/test-missing-page`
 
-## Database Schema (Migrations 001–010, `Asia/Kolkata` IST)
+## Database Schema (Migrations 001–012, `Asia/Kolkata` IST)
 - `001_initial_schema`: `users`, `appointments`, `notifications`, `audit_logs`
 - `002_departments_and_doctors`: `departments`, `doctors` (verified Reg. Nos., fees, slot durations)
 - `003_patients_and_patient_links`: `patients` (`PAT-YYYYMMDD-NNN`), `appointments.patient_code`
@@ -46,6 +46,7 @@ Zero-dependency **Python 3.11 + SQLite WAL + Bounded ThreadPool** full-stack Hos
 - `009_recovery_nurse_pharmacy_lab_catalog`: user recovery `email`/`phone` + `password_reset_tokens`, `nurse_notifications`, `pharmacy_bills` (`PHM-...`), `pharmacy_purchases` (`PUR-...`), `lab_test_catalog`
 - `010_staff_account_active_flag`: `users.active` flag enabling per-user account activation/deactivation from `/admin`
 - `011_ipd_and_whatsapp`: `ipd_beds` (10 seeded ward beds), `ipd_admissions` (`IPD-YYYYMMDD-NNN`), and `appointments.whatsapp_opt_in`
+- `012_session_epoch_and_hardening`: `users.session_epoch` counter for instant server-side session invalidation on password reset/change or account deactivation
 
 ## 8 Enforced Backend RBAC Roles
 `admin`, `doctor`, `receptionist`, `billing`, `nurse`, `pharmacist`, `lab_tech`, `patient`.

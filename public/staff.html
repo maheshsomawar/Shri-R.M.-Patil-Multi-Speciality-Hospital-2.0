@@ -5,6 +5,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Staff &amp; Doctor Portal — Shri R.M. Patil Multi Speciality Hospital</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 64 64%27%3E%3Crect width=%2764%27 height=%2764%27 rx=%2716%27 fill=%27%2300768A%27/%3E%3Cpath d=%27M27 14h10v13h13v10H37v13H27V37H14V27h13z%27 fill=%27%23fff%27/%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"
@@ -1631,7 +1632,7 @@
           var s = String(a.status || 'confirmed').toLowerCase();
           var cls = s === 'cancelled' ? 'b-red' : (s === 'completed' ? 'b-blue' : (s === 'pending' ? 'b-amber' : 'b-green'));
           var paySt = a.payment_status || 'PENDING';
-          var btns = '<a href="/api/receipts/' + esc(a.id) + '/print" target="_blank" class="btn-out">Receipt</a>';
+          var btns = '<a href="/api/receipts/' + esc(a.id) + '/print" target="_blank" rel="noopener noreferrer" class="btn-out">Receipt</a>';
           if (canCollect && paySt !== 'PAID' && paySt !== 'REFUNDED' && s !== 'cancelled') {
             btns += ' <button type="button" class="btn-teal collect-btn" data-id="' + esc(a.id) + '">Collect &#8377;</button>';
           }
@@ -1981,7 +1982,7 @@
         }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (res) {
           box.className = res.ok ? 'ok-box' : 'err-box';
           if (res.ok && res.d.prescription) {
-            box.innerHTML = 'Prescription #' + esc(res.d.prescription.id) + ' issued! <a href="/api/prescriptions/' + esc(res.d.prescription.id) + '/print" target="_blank" style="text-decoration:underline;margin-left:8px">Print Official Rx Letterhead</a>';
+            box.innerHTML = 'Prescription #' + esc(res.d.prescription.id) + ' issued! <a href="/api/prescriptions/' + esc(res.d.prescription.id) + '/print" target="_blank" rel="noopener noreferrer" style="text-decoration:underline;margin-left:8px">Print Official Rx Letterhead</a>';
             document.getElementById('rx-form').reset();
           } else {
             box.textContent = res.d.error || 'Failed to save prescription.';
@@ -2136,7 +2137,7 @@
           body: JSON.stringify({ current_password: cur, new_password: nw })
         }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (res) {
           st.textContent = res.ok ? 'Password changed cleanly!' : (res.d.error || 'Failed');
-          if (res.ok) { document.getElementById('change-password-form').reset(); toast('Your login password was updated!'); }
+          if (res.ok) { if (res.d && res.d.csrf_token) csrfToken = res.d.csrf_token; document.getElementById('change-password-form').reset(); toast('Your login password was updated!'); }
           else toast(res.d.error || 'Password change failed', 'red');
         });
       });

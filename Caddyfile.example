@@ -3,6 +3,11 @@
 
 shrirmppatilhospital.in, www.shrirmppatilhospital.in {
     encode zstd gzip
+    header -Server
+
+    request_body {
+        max_size 64KB
+    }
 
     # Long-lived immutable caching for fingerprinted public assets ONLY
     @public_assets path /assets/*

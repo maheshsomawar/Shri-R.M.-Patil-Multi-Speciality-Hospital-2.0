@@ -627,6 +627,12 @@ def _m011_ipd_and_whatsapp(conn: sqlite3.Connection) -> None:
         )
 
 
+def _m012_session_epoch_and_hardening(conn: sqlite3.Connection) -> None:
+    u_cols = {row[1] for row in conn.execute("PRAGMA table_info(users)").fetchall()}
+    if "session_epoch" not in u_cols:
+        conn.execute("ALTER TABLE users ADD COLUMN session_epoch INTEGER NOT NULL DEFAULT 1")
+
+
 MIGRATIONS: List[Tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("001_initial_schema", _m001_initial_schema),
     ("002_departments_and_doctors", _m002_departments_and_doctors),
@@ -639,6 +645,7 @@ MIGRATIONS: List[Tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("009_recovery_nurse_pharmacy_lab_catalog", _m009_recovery_nurse_pharmacy_lab_catalog),
     ("010_staff_account_active_flag", _m010_staff_account_active_flag),
     ("011_ipd_and_whatsapp", _m011_ipd_and_whatsapp),
+    ("012_session_epoch_and_hardening", _m012_session_epoch_and_hardening),
 ]
 
 

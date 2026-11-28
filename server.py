@@ -176,17 +176,58 @@ def validate_month_str(month_str: str) -> Optional[str]:
         return None
 
 
-class SlidingWindowRateLimiter:
-    """Thread-safe per-key sliding-window rate limiter."""
+WEAK_PASSWORDS = frozenset({
+    "password", "password1", "password12", "password123", "password1234",
+    "12345678", "123456789", "1234567890", "qwerty123", "qwerty1234",
+    "admin123", "admin1234", "welcome1", "welcome123", "letmein1", "letmein123",
+    "abc12345", "iloveyou1",
+})
 
-    def __init__(self) -> None:
+
+def _validate_password_strength(password: str, field_name: str = "Password") -> Optional[str]:
+    """Enforce consistent password complexity, common-password blocklist, and DoS length cap."""
+    if not isinstance(password, str) or len(password) < 8:
+        return f"{field_name} must be at least 8 characters and include a letter and a number."
+    if len(password) > 128:
+        return f"{field_name} must not exceed 128 characters."
+    if not re.search(r"[A-Za-z]", password) or not re.search(r"\d", password):
+        return f"{field_name} must be at least 8 characters and include a letter and a number."
+    if password.strip().lower() in WEAK_PASSWORDS:
+        return f"{field_name} is too common; choose a stronger password."
+    return None
+
+
+class SlidingWindowRateLimiter:
+    """Thread-safe bounded per-key sliding-window rate limiter."""
+
+    def __init__(self, max_keys: int = 4096) -> None:
         self._lock = threading.Lock()
+        self._max_keys = max(64, max_keys)
         self._buckets: Dict[str, Deque[float]] = collections.defaultdict(collections.deque)
+        self._key_windows: Dict[str, float] = {}
+        self._last_sweep: float = time.monotonic()
+
+    def _sweep_expired(self, now: float) -> None:
+        stale = [
+            k for k, dq in list(self._buckets.items())
+            if not dq or dq[-1] <= now - self._key_windows.get(k, 60.0)
+        ]
+        for k in stale:
+            self._buckets.pop(k, None)
+            self._key_windows.pop(k, None)
+        while len(self._buckets) >= self._max_keys:
+            oldest = next(iter(self._buckets))
+            self._buckets.pop(oldest, None)
+            self._key_windows.pop(oldest, None)
+        self._last_sweep = now
 
     def allow(self, key: str, limit: int, window_sec: float) -> Tuple[bool, int]:
         now = time.monotonic()
         cutoff = now - window_sec
         with self._lock:
+            if (now - self._last_sweep >= 60.0) or (len(self._buckets) >= self._max_keys and key not in self._buckets):
+                self._sweep_expired(now)
+            self._key_windows[key] = max(self._key_windows.get(key, window_sec), window_sec)
             dq = self._buckets[key]
             while dq and dq[0] <= cutoff:
                 dq.popleft()
@@ -357,24 +398,38 @@ class MetricsCollector:
 
 
 class PublicTTLCache:
-    """Short-TTL cache strictly for non-sensitive public hospital catalog data."""
+    """Short-TTL bounded cache strictly for non-sensitive public hospital catalog data."""
 
-    def __init__(self, ttl_sec: float = 30.0) -> None:
+    def __init__(self, ttl_sec: float = 30.0, max_entries: int = 512) -> None:
         self._lock = threading.Lock()
         self._ttl = ttl_sec
+        self._max_entries = max(32, max_entries)
         self._store: Dict[str, Tuple[float, Any]] = {}
 
     def get(self, key: str) -> Optional[Any]:
         now = time.monotonic()
         with self._lock:
             item = self._store.get(key)
-            if not item or item[0] < now:
+            if not item:
+                return None
+            if item[0] < now:
+                self._store.pop(key, None)
                 return None
             return item[1]
 
     def set(self, key: str, value: Any) -> None:
+        now = time.monotonic()
         with self._lock:
-            self._store[key] = (time.monotonic() + self._ttl, value)
+            if key in self._store:
+                self._store.pop(key, None)
+            elif len(self._store) >= self._max_entries:
+                expired = [k for k, (exp, _) in list(self._store.items()) if exp < now]
+                for k in expired:
+                    self._store.pop(k, None)
+                while len(self._store) >= self._max_entries:
+                    oldest = next(iter(self._store))
+                    self._store.pop(oldest, None)
+            self._store[key] = (now + self._ttl, value)
 
 
 class HospitalServer(ThreadingHTTPServer):
@@ -671,20 +726,23 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
         self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
         self.send_header("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
         self.send_header("Strict-Transport-Security", "max-age=63072000; includeSubDomains; preload")
+        self.send_header("X-Permitted-Cross-Domain-Policies", "none")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         if is_api:
             self.send_header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
             self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, private")
             self.send_header("Pragma", "no-cache")
         else:
+            self.send_header("Cross-Origin-Opener-Policy", "same-origin-allow-popups")
             self.send_header(
                 "Content-Security-Policy",
-                "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://cdn.jsdelivr.net https://checkout.razorpay.com; "
+                "default-src 'self'; script-src 'self' 'unsafe-inline' https://checkout.razorpay.com; "
                 "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
                 "font-src 'self' https://fonts.gstatic.com data:; "
                 "img-src 'self' data: https://*.razorpay.com; "
                 "frame-src https://api.razorpay.com https://checkout.razorpay.com; "
                 "connect-src 'self' https://api.razorpay.com https://lumberjack.razorpay.com; "
-                "frame-ancestors 'none'; base-uri 'self'",
+                "object-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'self'",
             )
         origin = self.headers.get("Origin")
         if origin and origin in self.cfg.allowed_origins:
@@ -711,6 +769,9 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _read_json_body(self) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+        ctype = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+        if ctype and ctype not in ("application/json", "application/problem+json"):
+            return None, "Content-Type must be application/json"
         try:
             length = int(self.headers.get("Content-Length", "0"))
         except ValueError:
@@ -737,7 +798,21 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
             return None
         if "rmp_session" not in jar:
             return None
-        return self.signer.verify(jar["rmp_session"].value)
+        payload = self.signer.verify(jar["rmp_session"].value)
+        if not payload:
+            return None
+        auth_state = self.db.get_user_auth_state(str(payload.get("username", "")))
+        if not auth_state or not auth_state.get("active"):
+            return None
+        if auth_state.get("role") != payload.get("role"):
+            return None
+        try:
+            token_epoch = int(payload.get("epoch", 0) or 0)
+        except (TypeError, ValueError):
+            return None
+        if token_epoch != int(auth_state.get("session_epoch", 1)):
+            return None
+        return payload
 
     def _check_rate_limit(self, group: str, limit: int, window_sec: float = 60.0) -> bool:
         key = f"{group}:{self._client_ip()}"
@@ -1464,8 +1539,9 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
             if not MOBILE_RE.match(raw_mobile):
                 self._send_json(400, {"error": "Please enter a valid 10-digit Indian mobile number."})
                 return
-            if len(raw_pass) < 8 or not re.search(r"[A-Za-z]", raw_pass) or not re.search(r"\d", raw_pass):
-                self._send_json(400, {"error": "Password must be at least 8 characters and include a letter and a number."})
+            pw_err = _validate_password_strength(raw_pass, "Password")
+            if pw_err:
+                self._send_json(400, {"error": pw_err})
                 return
             created = self.db.register_patient(
                 first_name=sanitize_text(raw_first, 60),
@@ -1535,6 +1611,7 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                     "username": user["username"],
                     "full_name": user["full_name"],
                     "role": user["role"],
+                    "epoch": int(user.get("session_epoch", 1)),
                 },
                 ttl_seconds=3600,
             )
@@ -1656,6 +1733,10 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 prof = self.db.get_patient_profile(session["username"])
                 if prof:
                     linked_patient_code = prof["patient_code"]
+            payment_method = str(body.get("payment_method", "pay_at_hospital")).strip().lower()
+            if payment_method not in ("pay_at_hospital", "online_razorpay"):
+                self._send_json(400, {"error": "Invalid payment_method (choose pay_at_hospital or online_razorpay)."})
+                return
             raw_slot = str(body.get("slot_time", "")).strip()
             whatsapp_opt_in = bool(body.get("whatsapp_opt_in", False))
             if raw_slot and not TIME_RE.match(raw_slot):
@@ -1679,11 +1760,6 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 return
             except SlotUnavailableError as exc:
                 self._send_json(400, {"error": str(exc)})
-                return
-
-            payment_method = str(body.get("payment_method", "pay_at_hospital")).strip().lower()
-            if payment_method not in ("pay_at_hospital", "online_razorpay"):
-                self._send_json(400, {"error": "Invalid payment_method (choose pay_at_hospital or online_razorpay)."})
                 return
             fee_inr = self.db.get_doctor_fee_inr(doctor_username)
             rzp_order_id = (
@@ -2099,8 +2175,11 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
             try:
                 appt_id = int(body.get("appointment_id", 0))
                 pharmacy_inr = int(body.get("pharmacy_inr", 0))
-            except ValueError:
+            except (ValueError, TypeError):
                 self._send_json(400, {"error": "Invalid appointment_id or pharmacy_inr"})
+                return
+            if appt_id <= 0 or pharmacy_inr < 0 or pharmacy_inr > 500000:
+                self._send_json(400, {"error": "appointment_id must be positive and pharmacy_inr must be between 0 and 500000."})
                 return
             inv = self.db.generate_unified_invoice(appt_id, pharmacy_inr=pharmacy_inr)
             if not inv:
@@ -2231,8 +2310,9 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 return
             cur_pw = str(body.get("current_password", ""))
             new_pw = str(body.get("new_password", ""))
-            if not cur_pw or len(new_pw) < 8 or not re.search(r"[A-Za-z]", new_pw) or not re.search(r"\d", new_pw):
-                self._send_json(400, {"error": "Current password and a strong new password (8+ chars, letter + number) are required."})
+            pw_err = _validate_password_strength(new_pw, "New password")
+            if not cur_pw or pw_err:
+                self._send_json(400, {"error": pw_err or "Current password and a strong new password are required."})
                 return
             if hmac.compare_digest(cur_pw, new_pw):
                 self._send_json(400, {"error": "New password must differ from current password."})
@@ -2245,8 +2325,28 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 return
             with self.server._login_lock:  # type: ignore[attr-defined]
                 self.server._login_failures[session["username"]].clear()  # type: ignore[attr-defined]
+            auth_state = self.db.get_user_auth_state(session["username"]) or {}
+            new_epoch = int(auth_state.get("session_epoch", 1))
+            new_token = self.signer.sign(
+                {
+                    "username": session["username"],
+                    "full_name": session.get("full_name", session["username"]),
+                    "role": session["role"],
+                    "epoch": new_epoch,
+                },
+                ttl_seconds=3600,
+            )
+            verified_new = self.signer.verify(new_token)
+            new_csrf = verified_new["csrf"] if verified_new else ""
+            cookie_flags = "HttpOnly; SameSite=Strict; Path=/"
+            if self.cfg.secure_cookies:
+                cookie_flags += "; Secure"
             self.db.log_audit(session["username"], "PASSWORD_CHANGED", self._client_ip(), 200)
-            self._send_json(200, {"message": "Password changed successfully"})
+            self._send_json(
+                200,
+                {"message": "Password changed successfully", "csrf_token": new_csrf},
+                extra_headers={"Set-Cookie": f"rmp_session={new_token}; {cookie_flags}"},
+            )
             return
 
         # Admin-Only Individual Staff Account Creation & Password Assignment
@@ -2281,8 +2381,9 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
             if role not in ("admin", "doctor", "receptionist", "nurse", "pharmacist", "lab_tech", "billing"):
                 self._send_json(400, {"error": "Invalid staff role."})
                 return
-            if len(pw) < 8 or not re.search(r"[A-Za-z]", pw) or not re.search(r"\d", pw):
-                self._send_json(400, {"error": "Password must be 8+ characters with a letter and a number."})
+            pw_err = _validate_password_strength(pw, "Password")
+            if pw_err:
+                self._send_json(400, {"error": pw_err})
                 return
             created = self.db.create_staff_user(uname, full_name, role, dept, pw)
             if not created:
@@ -2311,8 +2412,9 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 return
             target_u = str(body.get("username", "")).strip().lower()
             new_pw = str(body.get("new_password", ""))
-            if not target_u or len(new_pw) < 8 or not re.search(r"[A-Za-z]", new_pw) or not re.search(r"\d", new_pw):
-                self._send_json(400, {"error": "Valid username and new password (8+ chars, letter + number) required."})
+            pw_err = _validate_password_strength(new_pw, "New password")
+            if not target_u or pw_err:
+                self._send_json(400, {"error": pw_err or "Valid username and new password required."})
                 return
             ok = self.db.admin_reset_user_password(target_u, new_pw)
             if not ok:
@@ -2339,7 +2441,7 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(400, {"error": err or "Bad request"})
                 return
             email = str(body.get("email", "")).strip().lower()
-            phone = re.sub(r"[\s-]", "", str(body.get("phone", "")).strip())
+            phone = normalize_indian_mobile(str(body.get("phone", "")))
             if email and not re.match(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$", email):
                 self._send_json(400, {"error": "Please enter a valid email address (e.g. name@gmail.com)."})
                 return
@@ -2364,7 +2466,7 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 return
             username = str(body.get("username", "")).strip().lower()
             email = str(body.get("email", "")).strip().lower()
-            phone = re.sub(r"[\s-]", "", str(body.get("phone", "")).strip())
+            phone = normalize_indian_mobile(str(body.get("phone", "")))
             if not username or (not email and not phone):
                 self._send_json(400, {"error": "Username and registered Gmail or phone number are required."})
                 return
@@ -2396,8 +2498,9 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
             if not username or not re.match(r"^\d{6}$", code):
                 self._send_json(400, {"error": "Valid username and 6-digit recovery code required."})
                 return
-            if len(new_pw) < 8 or not re.search(r"[A-Za-z]", new_pw) or not re.search(r"\d", new_pw):
-                self._send_json(400, {"error": "New password must be 8+ characters with a letter and a number."})
+            pw_err = _validate_password_strength(new_pw, "New password")
+            if pw_err:
+                self._send_json(400, {"error": pw_err})
                 return
             ok = self.db.reset_password_with_code(username, code, new_pw)
             if not ok:
@@ -2661,6 +2764,9 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
             reason = sanitize_text(str(body.get("reason", "Doctor on leave")), 120) or "Doctor on leave"
             if not target_doc or not h_date:
                 self._send_json(400, {"error": "Valid doctor_username and holiday_date (YYYY-MM-DD) required."})
+                return
+            if not self.db.doctor_exists_active(target_doc):
+                self._send_json(400, {"error": "Target doctor account not found or inactive."})
                 return
             rec = self.db.add_doctor_holiday(target_doc, h_date, reason)
             self.db.log_audit(session["username"], f"ADD_HOLIDAY:{target_doc}:{h_date}", self._client_ip(), 201)

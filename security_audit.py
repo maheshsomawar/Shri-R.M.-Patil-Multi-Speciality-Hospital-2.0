@@ -1077,18 +1077,27 @@ def run_audit() -> Dict[str, Any]:
                 "/api/auth/reset-password",
                 body={"username": "dr_rohan", "code": otp_code, "new_password": "NewRohan#2026"},
             )
-            # Re-using same OTP must fail (400)
+            # Re-using same OTP must fail (400) and prior session epoch must be invalidated (401)
             st_rp_reuse, _, _ = http_req(
                 port,
                 "POST",
                 "/api/auth/reset-password",
                 body={"username": "dr_rohan", "code": otp_code, "new_password": "Another#2026"},
             )
+            st_rohan_stale_reset, _, _ = http_req(
+                port, "GET", "/api/auth/me", headers={"Cookie": rohan_cookie}
+            )
+            rohan_cookie, rohan_csrf = login("dr_rohan", "NewRohan#2026")
             otp_not_leaked = otp_code not in b_fp
             record(
                 "Gmail & Phone Forgot-Password Recovery (Single-Use OTP)",
-                st_ci == 200 and st_fp == 200 and otp_not_leaked and st_rp == 200 and st_rp_reuse == 400,
-                f"Save contact={st_ci}, forgot={st_fp} (OTP hidden={otp_not_leaked}), reset={st_rp}, reuse blocked={st_rp_reuse}",
+                st_ci == 200
+                and st_fp == 200
+                and otp_not_leaked
+                and st_rp == 200
+                and st_rp_reuse == 400
+                and st_rohan_stale_reset == 401,
+                f"Save contact={st_ci}, forgot={st_fp} (OTP hidden={otp_not_leaked}), reset={st_rp}, reuse blocked={st_rp_reuse}, old_cookie={st_rohan_stale_reset}",
             )
 
             # 43. Shared Ward Nurse Login (Notifications Only, Blocked from Admin & Billing)
@@ -1421,10 +1430,19 @@ def run_audit() -> Dict[str, Any]:
             st_cp_new_ok, _, _ = http_req(
                 port, "POST", "/api/auth/login", body={"username": "lab_tech", "password": "LabUpdated#2026"}
             )
+            st_cp_stale_cookie, _, _ = http_req(
+                port, "GET", "/api/auth/me", headers={"Cookie": lab_cookie}
+            )
+            lab_cookie, lab_csrf = login("lab_tech", "LabUpdated#2026")
             record(
                 "Self-Service Password Change (Scrypt Verified & Old Password Invalidated)",
-                st_cp_unauth == 401 and st_cp_wrong == 401 and st_cp_ok == 200 and st_cp_old_fail == 401 and st_cp_new_ok == 200,
-                f"unauth={st_cp_unauth}, wrong_cur={st_cp_wrong}, changed={st_cp_ok}, old_blocked={st_cp_old_fail}, new_login={st_cp_new_ok}",
+                st_cp_unauth == 401
+                and st_cp_wrong == 401
+                and st_cp_ok == 200
+                and st_cp_old_fail == 401
+                and st_cp_new_ok == 200
+                and st_cp_stale_cookie == 401,
+                f"unauth={st_cp_unauth}, wrong_cur={st_cp_wrong}, changed={st_cp_ok}, old_blocked={st_cp_old_fail}, new_login={st_cp_new_ok}, old_cookie={st_cp_stale_cookie}",
             )
 
             # 57. Admin Individual Staff Account Creation, Password Reset & Deactivation
@@ -1453,6 +1471,9 @@ def run_audit() -> Dict[str, Any]:
                 body={"username": "nurse_ward2", "new_password": "NurseTwoNew#2026"},
                 headers={"Cookie": admin_cookie, "X-CSRF-Token": admin_csrf},
             )
+            st_n2_stale_reset, _, _ = http_req(
+                port, "GET", "/api/nurse/notifications", headers={"Cookie": n2_cookie}
+            )
             st_n2_deact, _, _ = http_req(
                 port,
                 "PATCH",
@@ -1471,9 +1492,10 @@ def run_audit() -> Dict[str, Any]:
                 and st_n2_alerts == 200
                 and st_n2_bill == 403
                 and st_n2_reset == 200
+                and st_n2_stale_reset == 401
                 and st_n2_deact == 200
                 and st_n2_blocked == 403,
-                f"doc_403={st_usr_doc}, created={st_usr_cr}, nurse2_alerts={st_n2_alerts}/bill={st_n2_bill}, reset={st_n2_reset}, deactivated_login={st_n2_blocked}",
+                f"doc_403={st_usr_doc}, created={st_usr_cr}, nurse2_alerts={st_n2_alerts}/bill={st_n2_bill}, reset={st_n2_reset} (old_cookie={st_n2_stale_reset}), deactivated_login={st_n2_blocked}",
             )
 
             # 58. Role-Clean /staff Isolation & Dedicated Hardened /patient Portal
@@ -1790,6 +1812,208 @@ def run_audit() -> Dict[str, Any]:
                 bilingual_ok,
                 f"lang_toggle={'lang-toggle-btn' in b_pub_home}, whatsapp_optin={'book-whatsapp' in b_pub_home}, js_mr_dict={'MR_DICT' in site_js}",
             )
+
+            # 66. Session Epoch Invalidation, Token Rotation & Password DoS / Common-Password Cap
+            st_weak_pw, _, _ = http_req(
+                port,
+                "POST",
+                "/api/patients/register",
+                body={"full_name": "Weak Pass", "mobile": "9822990011", "password": "password123"},
+            )
+            st_huge_pw, _, _ = http_req(
+                port,
+                "POST",
+                "/api/patients/register",
+                body={"full_name": "Huge Pass", "mobile": "9822990012", "password": "Ab1" * 50},
+            )
+            http_req(
+                port,
+                "POST",
+                "/api/admin/users",
+                body={
+                    "username": "sec_epoch_u",
+                    "full_name": "Epoch Check Staff",
+                    "role": "receptionist",
+                    "department": "Front Desk",
+                    "password": "SecEpoch#2026",
+                },
+                headers={"Cookie": admin_cookie, "X-CSRF-Token": admin_csrf},
+            )
+            ep_c1, ep_csrf1 = login("sec_epoch_u", "SecEpoch#2026")
+            st_ep_ok1, _, _ = http_req(port, "GET", "/api/auth/me", headers={"Cookie": ep_c1})
+            st_ep_cp, h_ep_cp, b_ep_cp = http_req(
+                port,
+                "POST",
+                "/api/auth/change-password",
+                body={"current_password": "SecEpoch#2026", "new_password": "SecEpochNew#2026"},
+                headers={"Cookie": ep_c1, "X-CSRF-Token": ep_csrf1},
+            )
+            ep_cp_obj = json.loads(b_ep_cp or "{}")
+            ep_c2 = h_ep_cp.get("set-cookie", "").split(";", 1)[0]
+            st_ep_old1, _, _ = http_req(port, "GET", "/api/auth/me", headers={"Cookie": ep_c1})
+            st_ep_new2, _, _ = http_req(port, "GET", "/api/auth/me", headers={"Cookie": ep_c2})
+            http_req(
+                port,
+                "PATCH",
+                "/api/admin/users/sec_epoch_u",
+                body={"active": False},
+                headers={"Cookie": admin_cookie, "X-CSRF-Token": admin_csrf},
+            )
+            st_ep_deact_live, _, _ = http_req(port, "GET", "/api/auth/me", headers={"Cookie": ep_c2})
+            record(
+                "Session Epoch Invalidation, Cookie Rotation & Password DoS Cap",
+                st_weak_pw == 400
+                and st_huge_pw == 400
+                and st_ep_ok1 == 200
+                and st_ep_cp == 200
+                and bool(ep_cp_obj.get("csrf_token"))
+                and ep_c2.startswith("rmp_session=")
+                and st_ep_old1 == 401
+                and st_ep_new2 == 200
+                and st_ep_deact_live == 401,
+                f"weak_pw={st_weak_pw}, huge_pw={st_huge_pw}, cp={st_ep_cp}, old1={st_ep_old1}, rotated2={st_ep_new2}, deactivated_live={st_ep_deact_live}",
+            )
+
+            # 67. Pre-Booking Payment Validation (Zero Orphan Slots), JSON Guard & Endpoint Bounds
+            srv.rate_limiter._buckets.clear()
+            from datetime import date as _date_cls, timedelta as _td_cls
+            future_wd = ""
+            for off in range(2, 12):
+                cand = _date_cls.today() + _td_cls(days=off)
+                if cand.weekday() < 6:
+                    future_wd = cand.strftime("%Y-%m-%d")
+                    break
+            conn67 = sqlite3.connect(cfg.db_path)
+            cnt_before = conn67.execute("SELECT COUNT(*) FROM appointments").fetchone()[0]
+            conn67.close()
+            st_bad_pm, _, _ = http_req(
+                port,
+                "POST",
+                "/api/appointments",
+                body={
+                    "first_name": "Orphan",
+                    "last_name": "Guard",
+                    "mobile": "9811998877",
+                    "department": "Dental Surgery — Dr. Manjusha Patil",
+                    "appointment_date": future_wd,
+                    "slot_time": "11:30",
+                    "payment_method": "crypto_invalid",
+                    "message": "Tooth check",
+                },
+            )
+            conn67 = sqlite3.connect(cfg.db_path)
+            cnt_after = conn67.execute("SELECT COUNT(*) FROM appointments").fetchone()[0]
+            conn67.close()
+            st_text_ct, _, _ = http_req(
+                port,
+                "POST",
+                "/api/appointments",
+                body='{"first_name":"Csrf","last_name":"Form"}',
+                headers={"Content-Type": "text/plain"},
+            )
+            st_neg_inv, _, _ = http_req(
+                port,
+                "POST",
+                "/api/billing/invoices",
+                body={"appointment_id": 1, "pharmacy_inr": -50},
+                headers={"Cookie": admin_cookie, "X-CSRF-Token": admin_csrf},
+            )
+            st_ghost_hol, _, _ = http_req(
+                port,
+                "POST",
+                "/api/staff/holidays",
+                body={"doctor_username": "dr_ghost_nobody", "holiday_date": future_wd, "reason": "Test"},
+                headers={"Cookie": admin_cookie, "X-CSRF-Token": admin_csrf},
+            )
+            st_plus91_ci, _, _ = http_req(
+                port,
+                "POST",
+                "/api/auth/contact-info",
+                body={"email": "dr.rohan@gmail.com", "phone": "+91 98220 11223"},
+                headers={"Cookie": rohan_cookie, "X-CSRF-Token": rohan_csrf},
+            )
+            tmp_rec = srv.db.create_appointment(
+                first_name="Cancel",
+                last_name="Once",
+                mobile="9811009911",
+                department="General Medicine & ICU",
+                doctor_username="dr_rohan",
+                message="Followup",
+                appointment_date=future_wd,
+            )
+            c_first = srv.db.cancel_patient_appointment(int(tmp_rec["id"]), "", "9811009911")
+            c_second = srv.db.cancel_patient_appointment(int(tmp_rec["id"]), "", "9811009911")
+            record(
+                "Pre-Booking Payment Validation, JSON CSRF Guard & Endpoint Bounds",
+                st_bad_pm == 400
+                and cnt_after == cnt_before
+                and st_text_ct == 400
+                and st_neg_inv == 400
+                and st_ghost_hol == 400
+                and st_plus91_ci == 200
+                and c_first is True
+                and c_second is False,
+                f"bad_pm={st_bad_pm} (orphans={cnt_after - cnt_before}), text_ct={st_text_ct}, neg_inv={st_neg_inv}, ghost_hol={st_ghost_hol}, plus91={st_plus91_ci}, double_cancel={c_first}/{c_second}",
+            )
+
+            # 68. Hardened CSP, CORP/COOP Headers, Favicon & Portal Fixes
+            st_h68, h_h68, _ = http_req(port, "GET", "/")
+            st_api68, h_api68, _ = http_req(port, "GET", "/api/health")
+            csp68 = h_h68.get("content-security-policy", "")
+            html_404 = open(os.path.join(BASE_DIR, "public", "404.html"), encoding="utf-8").read()
+            headers_hardened = (
+                st_h68 == 200
+                and st_api68 == 200
+                and "cdn.tailwindcss.com" not in csp68
+                and "cdn.jsdelivr.net" not in csp68
+                and "object-src 'none'" in csp68
+                and "form-action 'self'" in csp68
+                and h_h68.get("cross-origin-resource-policy") == "same-origin"
+                and h_h68.get("cross-origin-opener-policy") == "same-origin-allow-popups"
+                and h_h68.get("x-permitted-cross-domain-policies") == "none"
+                and h_api68.get("cross-origin-resource-policy") == "same-origin"
+            )
+            portals_ok = (
+                "l.ip_address || l.client_ip" in adm_html
+                and "69 / 69 PASS" in adm_html
+                and "/#booking-section" not in pat_html
+                and "/#appointment-hub" in pat_html
+                and 'rel="noopener noreferrer"' in pat_html
+                and 'rel="noopener noreferrer"' in stf_html
+                and '<link rel="icon"' in adm_html
+                and '<link rel="icon"' in pat_html
+                and '<link rel="icon"' in stf_html
+                and '<link rel="icon"' in html_404
+            )
+            record(
+                "Hardened CSP (Zero Dead CDNs), CORP/COOP Headers & Portal Integrity",
+                headers_hardened and portals_ok,
+                f"csp_hardened={headers_hardened}, portals_fixed={portals_ok}",
+            )
+
+            # 69. Bounded Rate-Limiter & Cache Eviction + Edge Request Body Limit
+            from server import SlidingWindowRateLimiter, PublicTTLCache
+            lim69 = SlidingWindowRateLimiter(max_keys=64)
+            for idx69 in range(150):
+                lim69.allow(f"ip_{idx69}", 5, 60.0)
+            cache69 = PublicTTLCache(ttl_sec=0.04, max_entries=32)
+            for idx69 in range(80):
+                cache69.set(f"k_{idx69}", idx69)
+            time.sleep(0.06)
+            expired_miss = cache69.get("k_79")
+            caddy_txt = open(os.path.join(BASE_DIR, "Caddyfile.example"), encoding="utf-8").read()
+            caddy_hardened = "max_size 64KB" in caddy_txt and "header -Server" in caddy_txt and "/patient*" in caddy_txt
+            record(
+                "Bounded Limiter/Cache Memory Eviction & Caddyfile 64KB Guard",
+                len(lim69._buckets) <= 64
+                and len(cache69._store) <= 32
+                and expired_miss is None
+                and "k_79" not in cache69._store
+                and caddy_hardened,
+                f"limiter_keys={len(lim69._buckets)}/64, cache_entries={len(cache69._store)}/32, expired_evicted={'k_79' not in cache69._store}, caddy_ok={caddy_hardened}",
+            )
+
+            srv.rate_limiter._buckets.clear()
 
             # 13. Rate limiting enforcement
             codes = []
