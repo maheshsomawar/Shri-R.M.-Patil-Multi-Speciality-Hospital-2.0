@@ -19,6 +19,7 @@ Verify inside `.env`:
 - `PUBLIC_BASE_URL=https://shrirmppatilhospital.in` (powers canonical `/sitemap.xml`)
 - `ALLOWED_ORIGINS=https://shrirmppatilhospital.in,https://www.shrirmppatilhospital.in` (remove localhost in production)
 - Fresh 64-char `SESSION_SECRET` (`python3 -c "import secrets; print(secrets.token_hex(32))"`) and unique strong staff passwords.
+- Verify pre-launch readiness anytime with `python3 preflight.py --strict` (also visible inside `/admin` -> **Backups & Preflight**).
 
 ## 3. Run with Docker + Persistent Volumes (Never Lose SQLite Data)
 ```bash

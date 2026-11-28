@@ -1,6 +1,6 @@
 # Shri R.M. Patil Multi Speciality Hospital & Trauma Care — HMS 2.0
 
-Zero-dependency **Python 3.11 + SQLite WAL + Bounded ThreadPool** full-stack Hospital Website and Hospital Management System featuring a fast isolated bilingual (`EN / मराठी`) Patient Homepage (`/`), Check Appointment from Home (`POST /api/appointments/check`), online-only booking with `Idempotency-Key` replay guard & WhatsApp opt-in, non-sensitive QR code check-in, standalone Patient Portal (`/patient`), role-strict Staff & Doctor Portal (`/staff` with IPD Ward & Bed Management, SMS/WhatsApp dispatch, `Ctrl+K` Command Palette + per-user password rotation), Hospital Admin User & Audit Command Center (`/admin`), automated **69-point security audit**, **10 SQLite index checks**, and **100–1,500 concurrent-user load testing**.
+Zero-dependency **Python 3.11 + SQLite WAL + Bounded ThreadPool** full-stack Hospital Website and Hospital Management System featuring a fast isolated bilingual (`EN / मराठी`) Patient Homepage (`/`), Check Appointment from Home (`POST /api/appointments/check`), online-only booking with `Idempotency-Key` replay guard & WhatsApp opt-in, non-sensitive QR code check-in, standalone Patient Portal (`/patient` with DPDP JSON data portability export), role-strict Staff & Doctor Portal (`/staff` with optional RFC 6238 TOTP MFA, IPD Ward & Bed Management, SMS/WhatsApp dispatch, `Ctrl+K` Command Palette + per-user password rotation), Hospital Admin User, DPDP Fulfillment, Preflight & Audit Command Center (`/admin`), automated **73-point security audit**, **10 SQLite index checks**, and **100–1,500 concurrent-user load testing**.
 
 ## Quick Start (Windows 11 / Linux / macOS)
 
@@ -16,8 +16,9 @@ Zero-dependency **Python 3.11 + SQLite WAL + Bounded ThreadPool** full-stack Hos
    ```powershell
    python migrations.py
    ```
-4. Run query-plan checks, the 69-point security audit, and load tests:
+4. Run query-plan checks, preflight diagnostics, the 73-point security audit, and load tests:
    ```powershell
+   python preflight.py
    python db_optimize.py
    python security_audit.py
    python traffic_sim.py
@@ -34,7 +35,7 @@ Zero-dependency **Python 3.11 + SQLite WAL + Bounded ThreadPool** full-stack Hos
    * **Hospital Admin Command Center:** `http://127.0.0.1:8080/admin` (strictly Admin-only: analytics, individual staff logins & passwords, audit logs)
    * **Custom 404 Page:** `http://127.0.0.1:8080/test-missing-page`
 
-## Database Schema (Migrations 001–012, `Asia/Kolkata` IST)
+## Database Schema (Migrations 001–013, `Asia/Kolkata` IST)
 - `001_initial_schema`: `users`, `appointments`, `notifications`, `audit_logs`
 - `002_departments_and_doctors`: `departments`, `doctors` (verified Reg. Nos., fees, slot durations)
 - `003_patients_and_patient_links`: `patients` (`PAT-YYYYMMDD-NNN`), `appointments.patient_code`
@@ -47,18 +48,19 @@ Zero-dependency **Python 3.11 + SQLite WAL + Bounded ThreadPool** full-stack Hos
 - `010_staff_account_active_flag`: `users.active` flag enabling per-user account activation/deactivation from `/admin`
 - `011_ipd_and_whatsapp`: `ipd_beds` (10 seeded ward beds), `ipd_admissions` (`IPD-YYYYMMDD-NNN`), and `appointments.whatsapp_opt_in`
 - `012_session_epoch_and_hardening`: `users.session_epoch` counter for instant server-side session invalidation on password reset/change or account deactivation
+- `013_mfa_and_ops_hardening`: `users.totp_secret`, `totp_enabled`, `totp_last_step` (single-use RFC 6238 TOTP MFA) + `privacy_requests.resolved_by`, `resolution_note`
 
 ## 8 Enforced Backend RBAC Roles
 `admin`, `doctor`, `receptionist`, `billing`, `nurse`, `pharmacist`, `lab_tech`, `patient`.
 
 ## REST API Summary
 - **Public & Static:** `GET /`, `GET /patient`, `GET /assets/*`, `GET /api/health`, `GET /api/public/info`, `GET /api/doctors/<username>/slots?date=YYYY-MM-DD`, `GET /api/payments/config`, `GET /robots.txt`, `GET /sitemap.xml`, `POST /api/appointments` (supports `Idempotency-Key`), `POST /api/appointments/check`
-- **Auth & Self-Service Recovery:** `POST /api/patients/register`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`, `POST /api/auth/change-password`, `POST /api/auth/contact-info`, `POST /api/auth/forgot-password`, `POST /api/auth/reset-password`
-- **Patient (isolated):** `GET /api/patient/me`, `PATCH /api/patient/me`, `GET /api/patient/appointments`, `GET /api/patient/appointments/<id>`, `POST /api/patient/appointments/<id>/cancel`, `POST /api/patient/appointments/<id>/reschedule`, `GET /api/patient/prescriptions`, `POST /api/patient/consent`, `GET/POST /api/patient/privacy-requests`, `GET /api/receipts/<id>/print`, `GET /api/prescriptions/<id>/print`
+- **Auth & Self-Service Recovery:** `POST /api/patients/register`, `POST /api/auth/login` (with optional TOTP MFA), `POST /api/auth/logout`, `GET /api/auth/me`, `POST /api/auth/change-password`, `POST /api/auth/mfa/setup|enable|disable`, `POST /api/auth/contact-info`, `POST /api/auth/forgot-password`, `POST /api/auth/reset-password`
+- **Patient (isolated):** `GET /api/patient/me`, `PATCH /api/patient/me`, `GET /api/patient/export` (DPDP portability bundle), `GET /api/patient/appointments`, `GET /api/patient/appointments/<id>`, `POST /api/patient/appointments/<id>/cancel`, `POST /api/patient/appointments/<id>/reschedule`, `GET /api/patient/prescriptions`, `POST /api/patient/consent`, `GET/POST /api/patient/privacy-requests`, `GET /api/receipts/<id>/print`, `GET /api/prescriptions/<id>/print`
 - **Payments & QR Check-In:** `POST /api/payments/online/verify`, `POST /api/payments/webhook`, `POST /api/staff/payments/<id>/collect`, `POST /api/staff/checkin/scan`
 - **Doctor / Staff / Nurse / IPD:** `GET /api/staff/appointments`, `GET /api/staff/appointments/summary`, `PATCH /api/staff/appointments/<id>`, `POST /api/staff/appointments/<id>/notify` (SMS / WhatsApp / both), `GET /api/staff/notifications`, `GET/POST /api/staff/holidays`, `POST /api/doctor/prescriptions`, `GET/POST /api/nurse/notifications`, `GET/PATCH /api/ipd/beds`, `GET/POST /api/ipd/admissions`, `POST /api/ipd/admissions/<id>/discharge`
 - **Shiv Medical Stores, Lab & Hospital Billing:** `GET /api/pharmacy/inventory`, `POST /api/pharmacy/dispense`, `GET/POST /api/pharmacy/bills`, `GET/POST /api/pharmacy/purchases`, `GET /api/pharmacy/reports`, `GET/POST /api/lab/catalog`, `GET/POST /api/lab/tests`, `PATCH /api/lab/tests/<id>`, `GET/POST /api/billing/invoices`, `POST /api/billing/refunds`
-- **Admin & Staff Portals:** `GET /staff`, `GET /admin`, `GET /api/admin/overview`, `GET /api/admin/metrics`, `GET /api/admin/audit`, `GET/POST /api/admin/users`, `POST /api/admin/users/reset-password`, `PATCH /api/admin/users/<username>`
+- **Admin & Staff Portals:** `GET /staff`, `GET /admin`, `GET /api/admin/overview`, `GET /api/admin/metrics`, `GET /api/admin/audit`, `GET/POST /api/admin/users`, `POST /api/admin/users/reset-password`, `POST /api/admin/users/reset-mfa`, `PATCH /api/admin/users/<username>`, `GET /api/admin/privacy-requests`, `PATCH /api/admin/privacy-requests/<id>`, `GET /api/admin/preflight`, `POST /api/admin/backup`
 
 ## Reports & Scaling Notes
 - See [`SECURITY_AUDIT_REPORT.md`](SECURITY_AUDIT_REPORT.md), [`PERFORMANCE_TEST_REPORT.md`](PERFORMANCE_TEST_REPORT.md), and [`PERFORMANCE_OPTIMIZATION_REPORT.md`](PERFORMANCE_OPTIMIZATION_REPORT.md) for detailed findings and benchmarks (plus `python perf_benchmark.py` for headless Chrome CWV/E2E verification).

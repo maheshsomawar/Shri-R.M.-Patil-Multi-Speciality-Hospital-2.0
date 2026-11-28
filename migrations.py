@@ -633,6 +633,21 @@ def _m012_session_epoch_and_hardening(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE users ADD COLUMN session_epoch INTEGER NOT NULL DEFAULT 1")
 
 
+def _m013_mfa_and_ops_hardening(conn: sqlite3.Connection) -> None:
+    u_cols = {row[1] for row in conn.execute("PRAGMA table_info(users)").fetchall()}
+    if "totp_secret" not in u_cols:
+        conn.execute("ALTER TABLE users ADD COLUMN totp_secret TEXT DEFAULT ''")
+    if "totp_enabled" not in u_cols:
+        conn.execute("ALTER TABLE users ADD COLUMN totp_enabled INTEGER NOT NULL DEFAULT 0")
+    if "totp_last_step" not in u_cols:
+        conn.execute("ALTER TABLE users ADD COLUMN totp_last_step INTEGER NOT NULL DEFAULT 0")
+    p_cols = {row[1] for row in conn.execute("PRAGMA table_info(privacy_requests)").fetchall()}
+    if "resolved_by" not in p_cols:
+        conn.execute("ALTER TABLE privacy_requests ADD COLUMN resolved_by TEXT NOT NULL DEFAULT ''")
+    if "resolution_note" not in p_cols:
+        conn.execute("ALTER TABLE privacy_requests ADD COLUMN resolution_note TEXT NOT NULL DEFAULT ''")
+
+
 MIGRATIONS: List[Tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("001_initial_schema", _m001_initial_schema),
     ("002_departments_and_doctors", _m002_departments_and_doctors),
@@ -646,6 +661,7 @@ MIGRATIONS: List[Tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("010_staff_account_active_flag", _m010_staff_account_active_flag),
     ("011_ipd_and_whatsapp", _m011_ipd_and_whatsapp),
     ("012_session_epoch_and_hardening", _m012_session_epoch_and_hardening),
+    ("013_mfa_and_ops_hardening", _m013_mfa_and_ops_hardening),
 ]
 
 

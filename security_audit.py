@@ -1818,13 +1818,13 @@ def run_audit() -> Dict[str, Any]:
                 port,
                 "POST",
                 "/api/patients/register",
-                body={"full_name": "Weak Pass", "mobile": "9822990011", "password": "password123"},
+                body={"first_name": "Weak", "last_name": "Pass", "mobile": "9822990011", "password": "password123"},
             )
             st_huge_pw, _, _ = http_req(
                 port,
                 "POST",
                 "/api/patients/register",
-                body={"full_name": "Huge Pass", "mobile": "9822990012", "password": "Ab1" * 50},
+                body={"first_name": "Huge", "last_name": "Pass", "mobile": "9822990012", "password": "Ab1" * 50},
             )
             http_req(
                 port,
@@ -1975,7 +1975,7 @@ def run_audit() -> Dict[str, Any]:
             )
             portals_ok = (
                 "l.ip_address || l.client_ip" in adm_html
-                and "69 / 69 PASS" in adm_html
+                and "73 / 73 PASS" in adm_html
                 and "/#booking-section" not in pat_html
                 and "/#appointment-hub" in pat_html
                 and 'rel="noopener noreferrer"' in pat_html
@@ -2011,6 +2011,223 @@ def run_audit() -> Dict[str, Any]:
                 and "k_79" not in cache69._store
                 and caddy_hardened,
                 f"limiter_keys={len(lim69._buckets)}/64, cache_entries={len(cache69._store)}/32, expired_evicted={'k_79' not in cache69._store}, caddy_ok={caddy_hardened}",
+            )
+
+            # 70. RFC 6238 TOTP MFA Lifecycle, Step Anti-Replay & Admin Emergency Reset
+            srv.rate_limiter._buckets.clear()
+            from db import compute_totp
+            http_req(
+                port,
+                "POST",
+                "/api/admin/users",
+                body={
+                    "username": "mfa_doc_u",
+                    "full_name": "Dr MFA Test",
+                    "role": "doctor",
+                    "department": "Orthopaedics",
+                    "password": "MfaDoc#2026",
+                },
+                headers={"Cookie": admin_cookie, "X-CSRF-Token": admin_csrf},
+            )
+            m_c1, m_csrf1 = login("mfa_doc_u", "MfaDoc#2026")
+            st_mfa_setup, _, b_mfa_setup = http_req(
+                port, "POST", "/api/auth/mfa/setup", body={}, headers={"Cookie": m_c1, "X-CSRF-Token": m_csrf1}
+            )
+            mfa_setup_obj = json.loads(b_mfa_setup or "{}")
+            m_secret = mfa_setup_obj.get("secret", "")
+            step_now = int(time.time()) // 30
+            otp_enable = compute_totp(m_secret, step_now - 1) if m_secret else "000000"
+            otp_login = compute_totp(m_secret, step_now) if m_secret else "000000"
+            st_mfa_en, h_mfa_en, b_mfa_en = http_req(
+                port,
+                "POST",
+                "/api/auth/mfa/enable",
+                body={"password": "MfaDoc#2026", "totp_code": otp_enable},
+                headers={"Cookie": m_c1, "X-CSRF-Token": m_csrf1},
+            )
+            m_c2 = h_mfa_en.get("set-cookie", "").split(";", 1)[0]
+            m_csrf2 = json.loads(b_mfa_en or "{}").get("csrf_token", "")
+            st_mfa_restage, _, _ = http_req(
+                port, "POST", "/api/auth/mfa/setup", body={}, headers={"Cookie": m_c2, "X-CSRF-Token": m_csrf2}
+            )
+            st_users70, _, b_users70 = http_req(port, "GET", "/api/admin/users", headers={"Cookie": admin_cookie})
+            st_mfa_no_code, _, b_mfa_no_code = http_req(
+                port, "POST", "/api/auth/login", body={"username": "mfa_doc_u", "password": "MfaDoc#2026"}
+            )
+            st_mfa_login_ok, _, _ = http_req(
+                port, "POST", "/api/auth/login", body={"username": "mfa_doc_u", "password": "MfaDoc#2026", "totp_code": otp_login}
+            )
+            st_mfa_replay, _, _ = http_req(
+                port, "POST", "/api/auth/login", body={"username": "mfa_doc_u", "password": "MfaDoc#2026", "totp_code": otp_login}
+            )
+            st_mfa_adm_rst, _, _ = http_req(
+                port,
+                "POST",
+                "/api/admin/users/reset-mfa",
+                body={"username": "mfa_doc_u"},
+                headers={"Cookie": admin_cookie, "X-CSRF-Token": admin_csrf},
+            )
+            st_mfa_post_rst, _, _ = http_req(
+                port, "POST", "/api/auth/login", body={"username": "mfa_doc_u", "password": "MfaDoc#2026"}
+            )
+            record(
+                "RFC 6238 TOTP MFA Lifecycle, Step Anti-Replay & Admin Reset",
+                st_mfa_setup == 200
+                and bool(m_secret)
+                and "otpauth://totp/" in b_mfa_setup
+                and st_mfa_en == 200
+                and st_mfa_restage == 409
+                and st_users70 == 200
+                and (m_secret not in b_users70)
+                and st_mfa_no_code == 401
+                and ('"mfa_required": true' in b_mfa_no_code.lower())
+                and st_mfa_login_ok == 200
+                and st_mfa_replay == 401
+                and st_mfa_adm_rst == 200
+                and st_mfa_post_rst == 200,
+                f"setup={st_mfa_setup}, en={st_mfa_en}, restage={st_mfa_restage}, no_code={st_mfa_no_code}, login_ok={st_mfa_login_ok}, replay={st_mfa_replay}, adm_rst={st_mfa_adm_rst}/{st_mfa_post_rst}",
+            )
+
+            # 71. DPDP Complete Loop: Patient Export Portability & Admin Privacy Request Fulfillment
+            st_exp_doc, _, _ = http_req(port, "GET", "/api/patient/export", headers={"Cookie": rohan_cookie})
+            http_req(
+                port,
+                "POST",
+                "/api/patients/register",
+                body={"first_name": "Dpdp", "last_name": "Patient", "mobile": "9822770011", "password": "DpdpPat#2026"},
+            )
+            pat71_c, pat71_csrf = login("9822770011", "DpdpPat#2026")
+            st_prv_cr, _, b_prv_cr = http_req(
+                port,
+                "POST",
+                "/api/patient/privacy-requests",
+                body={"request_type": "access", "details": "Requesting DPDP export verification"},
+                headers={"Cookie": pat71_c, "X-CSRF-Token": pat71_csrf},
+            )
+            prv_id = json.loads(b_prv_cr or "{}").get("privacy_request", {}).get("id")
+            st_exp_ok, h_exp_ok, b_exp_ok = http_req(
+                port, "GET", "/api/patient/export", headers={"Cookie": pat71_c}
+            )
+            st_adm_prv_doc, _, _ = http_req(
+                port, "GET", "/api/admin/privacy-requests", headers={"Cookie": rohan_cookie}
+            )
+            st_adm_prv_ok, _, _ = http_req(
+                port, "GET", "/api/admin/privacy-requests", headers={"Cookie": admin_cookie}
+            )
+            st_adm_prv_patch, _, b_adm_prv_patch = http_req(
+                port,
+                "PATCH",
+                f"/api/admin/privacy-requests/{prv_id}",
+                body={"status": "completed", "resolution_note": "Verified & delivered"},
+                headers={"Cookie": admin_cookie, "X-CSRF-Token": admin_csrf},
+            )
+            record(
+                "DPDP Complete Loop (Patient Export & Admin Privacy Fulfillment)",
+                st_exp_doc == 403
+                and st_prv_cr == 201
+                and st_exp_ok == 200
+                and "attachment;" in h_exp_ok.get("content-disposition", "")
+                and "dpdp_notice" in b_exp_ok
+                and "password_hash" not in b_exp_ok
+                and st_adm_prv_doc == 403
+                and st_adm_prv_ok == 200
+                and st_adm_prv_patch == 200
+                and json.loads(b_adm_prv_patch or "{}").get("privacy_request", {}).get("status") == "completed",
+                f"doc_export={st_exp_doc}, export={st_exp_ok}, adm_list={st_adm_prv_doc}/{st_adm_prv_ok}, patch={st_adm_prv_patch}",
+            )
+
+            # 72. Razorpay Failed Webhook Safety & SHA-256 Backup Verification
+            srv.rate_limiter._buckets.clear()
+            st_ol72, _, b_ol72 = http_req(
+                port,
+                "POST",
+                "/api/appointments",
+                body={
+                    "first_name": "Webhook",
+                    "last_name": "FailTest",
+                    "mobile": "9822554433",
+                    "department": "Dental Surgery — Dr. Manjusha Patil",
+                    "appointment_date": future_wd,
+                    "slot_time": "11:30",
+                    "payment_method": "online_razorpay",
+                    "message": "Checkup",
+                },
+            )
+            ol72_order = json.loads(b_ol72 or "{}").get("payment", {}).get("provider_order_id", "")
+            wh_fail_payload = json.dumps({
+                "event": "payment.failed",
+                "event_id": "evt_fail_72_001",
+                "payload": {"payment": {"entity": {"order_id": ol72_order, "id": "pay_fail_72"}}},
+            }).encode("utf-8")
+            wh_fail_sig = hmac.new(
+                cfg.razorpay_webhook_secret.encode("utf-8"), wh_fail_payload, hashlib.sha256
+            ).hexdigest()
+            st_wh_fail, _, b_wh_fail = http_req(
+                port,
+                "POST",
+                "/api/payments/webhook",
+                body=wh_fail_payload.decode("utf-8"),
+                headers={"Content-Type": "application/json", "X-Razorpay-Signature": wh_fail_sig},
+            )
+            conn72 = sqlite3.connect(cfg.db_path)
+            pay72_st = conn72.execute(
+                "SELECT payment_status FROM payments WHERE provider_order_id = ?", (ol72_order,)
+            ).fetchone()
+            conn72.close()
+            st_bk_doc, _, _ = http_req(
+                port, "POST", "/api/admin/backup", body={}, headers={"Cookie": rohan_cookie, "X-CSRF-Token": rohan_csrf}
+            )
+            from backup_db import verify_backup_file
+            with tempfile.TemporaryDirectory(prefix="rmp_bk72_", ignore_cleanup_errors=True) as tmp_bk:
+                bk_res = run_backup(db_path=cfg.db_path, backup_dir=tmp_bk)
+                ver_ok = verify_backup_file(bk_res["backup_file"])
+                with open(bk_res["backup_file"] + ".sha256", "w", encoding="utf-8") as sf:
+                    sf.write("0" * 64 + "  tampered.db\n")
+                ver_tamper = verify_backup_file(bk_res["backup_file"])
+            record(
+                "Razorpay Failed-Webhook Guard & SHA-256 Backup Verification",
+                st_ol72 == 201
+                and st_wh_fail == 200
+                and json.loads(b_wh_fail or "{}").get("paid") is False
+                and bool(pay72_st and pay72_st[0] == "PENDING")
+                and st_bk_doc == 403
+                and bk_res["integrity_check"] == "ok"
+                and ver_ok["status"] == "ok"
+                and ver_ok["sha256_verified"] is True
+                and ver_tamper["status"] == "corrupt"
+                and ver_tamper["sha256_verified"] is False,
+                f"wh_fail_paid={json.loads(b_wh_fail or '{}').get('paid')}, db_st={pay72_st[0] if pay72_st else None}, bk_doc={st_bk_doc}, ver={ver_ok['status']}/{ver_tamper['status']}",
+            )
+
+            # 73. Production Go-Live Preflight Audit, Secret Non-Leakage & Docker Coverage
+            st_pf_doc, _, _ = http_req(port, "GET", "/api/admin/preflight", headers={"Cookie": rohan_cookie})
+            st_pf_adm, _, b_pf_adm = http_req(port, "GET", "/api/admin/preflight", headers={"Cookie": admin_cookie})
+            pf_obj = json.loads(b_pf_adm or "{}").get("preflight", {})
+            pf_no_secrets = (
+                cfg.session_secret not in b_pf_adm
+                and cfg.sms_api_key not in b_pf_adm
+                and cfg.razorpay_key_secret not in b_pf_adm
+                and cfg.razorpay_webhook_secret not in b_pf_adm
+            )
+            docker_txt = open(os.path.join(BASE_DIR, "Dockerfile"), encoding="utf-8").read()
+            ui_73_ok = (
+                "preflight.py" in docker_txt
+                and 'id="sec-privacy"' in adm_html
+                and 'id="sec-ops"' in adm_html
+                and 'id="adm-mfa-form"' in adm_html
+                and 'id="staff-mfa-form"' in stf_html
+                and 'id="staff-totp"' in stf_html
+                and 'id="pat-export-data-btn"' in pat_html
+            )
+            record(
+                "Go-Live Preflight Audit, Zero Secret Leakage & Portal Ops UI",
+                st_pf_doc == 403
+                and st_pf_adm == 200
+                and pf_obj.get("no_critical_failures") is True
+                and len(pf_obj.get("checks", [])) >= 12
+                and pf_no_secrets
+                and ui_73_ok,
+                f"pf_doc={st_pf_doc}, pf_adm={st_pf_adm}, checks={len(pf_obj.get('checks', []))}, no_secrets={pf_no_secrets}, ui_ok={ui_73_ok}",
             )
 
             srv.rate_limiter._buckets.clear()

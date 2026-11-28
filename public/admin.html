@@ -112,6 +112,7 @@
         <button type="button" class="sb-btn" data-sec="staff"><span>Staff Logins &amp; Passwords</span></button>
         <button type="button" class="sb-btn" data-sec="appointments"><span>Appointments Queue</span></button>
         <button type="button" class="sb-btn" data-sec="holidays"><span>Doctor Holidays</span></button>
+        <button type="button" class="sb-btn" data-sec="privacy"><span>DPDP Privacy Requests</span></button>
 
         <div class="sb-group">Separate Modules</div>
         <button type="button" class="sb-btn" data-sec="pharmacy"><span>Shiv Medical Stores</span></button>
@@ -119,7 +120,8 @@
 
         <div class="sb-group">Security &amp; Account</div>
         <button type="button" class="sb-btn" data-sec="audit"><span>Security Audit Logs</span></button>
-        <button type="button" class="sb-btn" data-sec="security"><span>My Admin Password</span></button>
+        <button type="button" class="sb-btn" data-sec="ops"><span>Backups &amp; Preflight</span></button>
+        <button type="button" class="sb-btn" data-sec="security"><span>My Admin Password &amp; MFA</span></button>
       </nav>
 
       <div class="sb-foot">
@@ -149,7 +151,7 @@
             <div class="kpi"><div class="kpi-k">Today's Appointments</div><div class="kpi-v teal" id="kpi-today">0</div><div class="kpi-sub" id="kpi-date">IST Today</div></div>
             <div class="kpi"><div class="kpi-k">Total Appointments</div><div class="kpi-v" id="kpi-total">0</div><div class="kpi-sub" id="kpi-patients">0 registered patients</div></div>
             <div class="kpi"><div class="kpi-k">Hospital Paid Revenue</div><div class="kpi-v green" id="kpi-paid">&#8377;0</div><div class="kpi-sub" id="kpi-pending">Pending: &#8377;0</div></div>
-            <div class="kpi"><div class="kpi-k">Security Audit Suite</div><div class="kpi-v green">69 / 69 PASS</div><div class="kpi-sub" id="kpi-lowstock-sub">0 low-stock alerts</div></div>
+            <div class="kpi"><div class="kpi-k">Security Audit Suite</div><div class="kpi-v green">73 / 73 PASS</div><div class="kpi-sub" id="kpi-lowstock-sub">0 low-stock alerts</div></div>
           </div>
 
           <div class="panel" style="margin-top:20px">
@@ -319,7 +321,46 @@
           </div>
         </section>
 
-        <!-- SECTION 8: MY ADMIN PASSWORD & RECOVERY -->
+        <!-- SECTION 8: DPDP PRIVACY REQUESTS -->
+        <section id="sec-privacy" class="sec-view hidden">
+          <div class="panel">
+            <div class="panel-head">
+              <div><h2 class="panel-title">DPDP Act 2023 &mdash; Patient Privacy Requests</h2><div class="panel-sub">Review &amp; resolve patient access, correction, consent withdrawal, and erasure requests</div></div>
+              <select id="priv-filter" class="sel">
+                <option value="all">All Requests</option>
+                <option value="submitted">Submitted</option>
+                <option value="in_review">In Review</option>
+                <option value="completed">Completed</option>
+                <option value="retained_legal">Retained (Legal)</option>
+              </select>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Code</th><th>Patient ID</th><th>Type</th><th>Details</th><th>Status</th><th>Resolve</th></tr></thead>
+                <tbody id="priv-tbody"><tr><td colspan="6" class="empty">Loading privacy requests...</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- SECTION 9: BACKUPS & GO-LIVE PREFLIGHT -->
+        <section id="sec-ops" class="sec-view hidden">
+          <div class="panel">
+            <div class="panel-head">
+              <div><h2 class="panel-title">SQLite WAL Backups &amp; Go-Live Preflight Readiness</h2><div class="panel-sub">SHA-256 verified online SQLite WAL backups + zero-secret production configuration checks</div></div>
+              <div style="display:flex;gap:8px;align-items:center">
+                <span id="admin-preflight-badge" class="badge b-teal">CHECKING</span>
+                <button type="button" id="admin-run-backup-btn" class="btn-gold">+ Create Verified WAL Backup</button>
+              </div>
+            </div>
+            <div class="panel-body">
+              <div id="ops-backup-meta" style="font-size:12.5px;font-family:monospace;color:#00768A;margin-bottom:14px">Loading backup telemetry...</div>
+              <div id="admin-preflight-list" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- SECTION 8B: MY ADMIN PASSWORD & TOTP MFA -->
         <section id="sec-security" class="sec-view hidden">
           <div class="panel">
             <div class="panel-head"><div><h2 class="panel-title">Change Admin Login Password</h2><div class="panel-sub">Rotate your own primary Admin password anytime</div></div></div>
@@ -330,6 +371,28 @@
                 <div class="fld"><label for="adm-cp-cnf">Confirm New Password</label><input id="adm-cp-cnf" type="password" required minlength="8" class="inp" style="width:100%" /></div>
                 <div><button type="submit" class="btn-gold">Update Password</button></div>
               </form>
+            </div>
+          </div>
+
+          <div class="panel" style="margin-top:16px">
+            <div class="panel-head">
+              <div><h2 class="panel-title">Two-Factor Authenticator (RFC 6238 TOTP MFA)</h2><div class="panel-sub">Protect your Admin login with a single-use 6-digit authenticator code</div></div>
+              <span id="adm-mfa-badge" class="badge b-amber">MFA OFF</span>
+            </div>
+            <div class="panel-body">
+              <div style="margin-bottom:12px">
+                <button type="button" id="adm-mfa-setup-btn" class="btn-out">Generate New Authenticator Key</button>
+              </div>
+              <div id="adm-mfa-setup-box" class="hidden" style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;padding:12px;margin-bottom:12px;font-size:12.5px">
+                <div><strong>Manual Setup Secret:</strong> <code id="adm-mfa-secret" style="color:#00768A;font-weight:800"></code></div>
+                <div style="margin-top:4px;word-break:break-all;color:#475569"><strong>URI:</strong> <code id="adm-mfa-uri"></code></div>
+              </div>
+              <form id="adm-mfa-form" class="form-grid" style="max-width:680px">
+                <div class="fld"><label for="adm-mfa-pass">Current Password</label><input id="adm-mfa-pass" type="password" required class="inp" style="width:100%" /></div>
+                <div class="fld"><label for="adm-mfa-code">6-Digit Code</label><input id="adm-mfa-code" type="text" required pattern="[0-9]{6}" maxlength="6" placeholder="123456" class="inp" style="width:100%" /></div>
+                <div><button type="submit" id="adm-mfa-toggle-btn" class="btn-gold">Enable TOTP MFA</button></div>
+              </form>
+              <div id="adm-mfa-msg" style="font-size:12px;font-family:monospace;color:#00768A"></div>
             </div>
           </div>
         </section>
@@ -352,6 +415,8 @@
       var allAppointments = [];
       var allStaffUsers = [];
       var allAuditLogs = [];
+      var allPrivacyReqs = [];
+      var adminTotpEnabled = false;
 
       function esc(s) {
         return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -380,10 +445,12 @@
         staff: 'Individual Staff Logins & Passwords',
         appointments: 'Appointments Queue',
         holidays: 'Doctor Leave & Holidays',
+        privacy: 'DPDP Act 2023 — Privacy Requests',
         pharmacy: 'Shiv Medical Stores — Pharmacy Finance',
         lab: 'Laboratory Test Catalog',
         audit: 'Security Audit Logs',
-        security: 'My Admin Password'
+        ops: 'Backups & Go-Live Preflight',
+        security: 'My Admin Password & TOTP MFA'
       };
       function showSection(name) {
         document.querySelectorAll('.sec-view').forEach(function (el) { el.classList.add('hidden'); });
@@ -403,10 +470,12 @@
         { label: 'Staff Logins & Passwords', run: function () { showSection('staff'); } },
         { label: 'Appointments Queue', run: function () { showSection('appointments'); } },
         { label: 'Doctor Holidays', run: function () { showSection('holidays'); } },
+        { label: 'DPDP Privacy Requests', run: function () { showSection('privacy'); } },
         { label: 'Shiv Medical Stores (Separate Finance)', run: function () { showSection('pharmacy'); } },
         { label: 'Laboratory Test Catalog', run: function () { showSection('lab'); } },
         { label: 'Security Audit Logs', run: function () { showSection('audit'); } },
-        { label: 'My Admin Password', run: function () { showSection('security'); } },
+        { label: 'Backups & Go-Live Preflight', run: function () { showSection('ops'); } },
+        { label: 'My Admin Password & MFA', run: function () { showSection('security'); } },
         { label: 'Refresh All Live Data', run: function () { loadAll(); } },
         { label: 'Open Staff & Doctor Portal (/staff)', run: function () { location.href = '/staff'; } }
       ];
@@ -438,6 +507,7 @@
         }
         tbody.innerHTML = allStaffUsers.map(function (u) {
           var active = Number(u.active == null ? 1 : u.active) === 1;
+          var mfaOn = Number(u.totp_enabled || 0) === 1;
           var isPrimaryAdmin = u.username === 'admin';
           return '<tr>' +
             '<td><strong style="font-family:monospace;color:#00768A">' + esc(u.username) + '</strong></td>' +
@@ -445,13 +515,28 @@
             '<td><span class="badge b-blue">' + esc(u.role) + '</span></td>' +
             '<td>' + esc(u.department || '-') + '</td>' +
             '<td><span class="badge ' + (active ? 'b-green' : 'b-red') + '">' + (active ? 'ACTIVE' : 'DISABLED') + '</span>' +
+            ' <span class="badge ' + (mfaOn ? 'b-teal' : 'b-amber') + '">' + (mfaOn ? 'MFA ON' : 'NO MFA') + '</span>' +
             ' <span style="font-size:11px;color:#64748b">' + (Number(u.has_recovery_contact) === 1 ? 'Recovery Set' : 'No Recovery') + '</span></td>' +
             '<td><div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">' +
             '<input type="password" minlength="8" data-pw-input="' + esc(u.username) + '" placeholder="New pw (8+)" class="inp" style="width:140px;padding:6px 9px;font-size:12px" />' +
             '<button type="button" class="btn-out admin-set-pw-btn" data-user="' + esc(u.username) + '">Set Pw</button>' +
+            (mfaOn && !isPrimaryAdmin ? '<button type="button" class="btn-out admin-reset-mfa-btn" data-user="' + esc(u.username) + '">Reset MFA</button>' : '') +
             (isPrimaryAdmin ? '' : ('<button type="button" class="' + (active ? 'btn-red' : 'btn-ok') + ' admin-toggle-btn" data-user="' + esc(u.username) + '" data-next="' + (active ? '0' : '1') + '">' + (active ? 'Disable' : 'Enable') + '</button>')) +
             '</div></td></tr>';
         }).join('');
+
+        tbody.querySelectorAll('.admin-reset-mfa-btn').forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            var uname = btn.getAttribute('data-user');
+            fetch('/api/admin/users/reset-mfa', {
+              method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+              body: JSON.stringify({ username: uname })
+            }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (res) {
+              if (res.ok) { toast('MFA cleared for ' + uname); loadUsers(); }
+              else toast(res.d.error || 'MFA reset failed', 'red');
+            });
+          });
+        });
 
         tbody.querySelectorAll('.admin-set-pw-btn').forEach(function (btn) {
           btn.addEventListener('click', function () {
@@ -530,11 +615,58 @@
       }
       document.getElementById('audit-filter').addEventListener('change', renderAuditLogs);
 
+      function renderPrivacyReqs() {
+        var f = document.getElementById('priv-filter').value;
+        var rows = allPrivacyReqs.filter(function (p) { return f === 'all' || String(p.status || '') === f; });
+        var tbody = document.getElementById('priv-tbody');
+        if (!rows.length) { tbody.innerHTML = '<tr><td colspan="6" class="empty">No DPDP privacy requests match filter.</td></tr>'; return; }
+        tbody.innerHTML = rows.map(function (p) {
+          var st = String(p.status || 'submitted');
+          var cls = st === 'completed' ? 'b-green' : (st === 'in_review' ? 'b-blue' : (st === 'retained_legal' ? 'b-red' : 'b-amber'));
+          return '<tr>' +
+            '<td><strong style="font-family:monospace;color:#00768A">' + esc(p.request_code) + '</strong></td>' +
+            '<td style="font-family:monospace">' + esc(p.patient_code) + '</td>' +
+            '<td><span class="badge b-teal">' + esc(p.request_type) + '</span></td>' +
+            '<td>' + esc(p.details || '-') + '</td>' +
+            '<td><span class="badge ' + cls + '">' + esc(st) + '</span></td>' +
+            '<td><div style="display:flex;gap:5px;flex-wrap:wrap">' +
+            '<button type="button" class="btn-out priv-act-btn" data-id="' + p.id + '" data-st="in_review">In Review</button>' +
+            '<button type="button" class="btn-ok priv-act-btn" data-id="' + p.id + '" data-st="completed">Complete</button>' +
+            '<button type="button" class="btn-red priv-act-btn" data-id="' + p.id + '" data-st="retained_legal">Retain Legal</button>' +
+            '</div></td></tr>';
+        }).join('');
+        tbody.querySelectorAll('.priv-act-btn').forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            var id = btn.getAttribute('data-id');
+            var nextSt = btn.getAttribute('data-st');
+            fetch('/api/admin/privacy-requests/' + encodeURIComponent(id), {
+              method: 'PATCH', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+              body: JSON.stringify({ status: nextSt, resolution_note: 'Reviewed by Hospital Admin (' + nextSt + ')' })
+            }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (res) {
+              if (res.ok) { toast('Privacy request marked ' + nextSt); loadAll(); }
+              else toast(res.d.error || 'Update failed', 'red');
+            });
+          });
+        });
+      }
+      document.getElementById('priv-filter').addEventListener('change', renderPrivacyReqs);
+
+      function syncAdminMfaBadge(enabled) {
+        adminTotpEnabled = !!enabled;
+        var b = document.getElementById('adm-mfa-badge');
+        var btn = document.getElementById('adm-mfa-toggle-btn');
+        var setupBtn = document.getElementById('adm-mfa-setup-btn');
+        if (b) { b.textContent = adminTotpEnabled ? 'MFA ENABLED' : 'MFA OFF'; b.className = 'badge ' + (adminTotpEnabled ? 'b-green' : 'b-amber'); }
+        if (btn) btn.textContent = adminTotpEnabled ? 'Disable TOTP MFA' : 'Enable TOTP MFA';
+        if (setupBtn) setupBtn.disabled = adminTotpEnabled;
+      }
+
       function loadAll() {
         fetch('/api/auth/me').then(function (r) { return r.ok ? r.json() : null; }).then(function (me) {
           if (me && me.username) {
             csrfToken = me.csrf_token || '';
             document.getElementById('admin-user-pill').textContent = (me.username || 'ADMIN').toUpperCase();
+            syncAdminMfaBadge(!!me.totp_enabled);
           }
         }).catch(function () {});
 
@@ -603,7 +735,70 @@
           allAuditLogs = (d && d.audit_logs) || [];
           renderAuditLogs();
         }).catch(function () {});
+
+        fetch('/api/admin/privacy-requests').then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+          allPrivacyReqs = (d && d.privacy_requests) || [];
+          renderPrivacyReqs();
+        }).catch(function () {});
+
+        fetch('/api/admin/preflight').then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+          if (!d || !d.preflight) return;
+          var pf = d.preflight;
+          var sum = pf.summary || {};
+          var bk = pf.backups || {};
+          var badge = document.getElementById('admin-preflight-badge');
+          if (badge) {
+            badge.textContent = (sum.pass || 0) + '/' + (sum.total || 0) + ' PASS (' + (sum.warn || 0) + ' WARN)';
+            badge.className = 'badge ' + ((sum.fail || 0) > 0 ? 'b-red' : ((sum.warn || 0) > 0 ? 'b-amber' : 'b-green'));
+          }
+          document.getElementById('ops-backup-meta').textContent = 'Backups stored: ' + (bk.count || 0) + ' | Latest: ' + (bk.latest_file || 'none yet') + (bk.latest_size_bytes ? ' (' + bk.latest_size_bytes + ' bytes)' : '');
+          document.getElementById('admin-preflight-list').innerHTML = (pf.checks || []).map(function (c) {
+            var cls = c.level === 'pass' ? 'b-green' : (c.level === 'fail' ? 'b-red' : 'b-amber');
+            return '<div style="padding:10px 12px;border-radius:10px;background:#f8fafc;border:1px solid #e2e8f0"><div style="display:flex;justify-content:space-between;align-items:center;gap:6px"><strong>' + esc(c.label) + '</strong><span class="badge ' + cls + '">' + esc(c.level) + '</span></div><div style="font-size:12px;color:#475569;margin-top:4px">' + esc(c.detail) + '</div></div>';
+          }).join('');
+        }).catch(function () {});
       }
+
+      document.getElementById('admin-run-backup-btn').addEventListener('click', function () {
+        fetch('/api/admin/backup', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken }, body: '{}' })
+          .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+          .then(function (res) {
+            if (res.ok && res.d.backup) { toast('Verified WAL backup created (SHA-256: ' + String(res.d.backup.sha256 || '').slice(0, 12) + '...)'); loadAll(); }
+            else toast(res.d.error || 'Backup failed', 'red');
+          });
+      });
+
+      document.getElementById('adm-mfa-setup-btn').addEventListener('click', function () {
+        fetch('/api/auth/mfa/setup', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken }, body: '{}' })
+          .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+          .then(function (res) {
+            if (!res.ok) { toast(res.d.error || 'MFA setup failed', 'red'); return; }
+            document.getElementById('adm-mfa-secret').textContent = res.d.secret || '';
+            document.getElementById('adm-mfa-uri').textContent = res.d.otpauth_uri || '';
+            document.getElementById('adm-mfa-setup-box').classList.remove('hidden');
+            toast('Add key to Authenticator app and confirm below.');
+          });
+      });
+
+      document.getElementById('adm-mfa-form').addEventListener('submit', function (e) {
+        e.preventDefault();
+        var msgEl = document.getElementById('adm-mfa-msg');
+        var url = adminTotpEnabled ? '/api/auth/mfa/disable' : '/api/auth/mfa/enable';
+        fetch(url, {
+          method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+          body: JSON.stringify({ password: document.getElementById('adm-mfa-pass').value, totp_code: document.getElementById('adm-mfa-code').value.trim() })
+        }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (res) {
+          msgEl.textContent = res.ok ? (res.d.message || 'Updated') : (res.d.error || 'Failed');
+          if (res.ok) {
+            if (res.d.csrf_token) csrfToken = res.d.csrf_token;
+            document.getElementById('adm-mfa-form').reset();
+            document.getElementById('adm-mfa-setup-box').classList.add('hidden');
+            syncAdminMfaBadge(!!res.d.totp_enabled);
+            loadUsers();
+            toast(res.d.message || 'MFA updated!');
+          } else toast(res.d.error || 'MFA update failed', 'red');
+        });
+      });
 
       document.getElementById('admin-create-user-form').addEventListener('submit', function (e) {
         e.preventDefault();

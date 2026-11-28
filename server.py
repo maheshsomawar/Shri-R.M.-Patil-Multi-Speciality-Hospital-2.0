@@ -38,10 +38,12 @@ from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Deque, Dict, Optional, Tuple
 from urllib import error as urllib_error, request as urllib_request
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
+from backup_db import run_backup
 from db import HospitalDB, SlotConflictError, SlotUnavailableError, verify_password
 from migrations import ist_now_iso, ist_today
+from preflight import run_preflight
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 PUBLIC_DIR = os.path.join(BASE_DIR, "public")
@@ -699,6 +701,26 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
         except (urllib_error.URLError, TimeoutError, ValueError):
             return "gateway_error"
 
+    def _mint_session_cookie(
+        self, username: str, full_name: str, role: str, epoch: int = 1
+    ) -> Tuple[str, str]:
+        """Sign a fresh session token with current epoch and return (csrf_token, set_cookie_header)."""
+        token = self.signer.sign(
+            {
+                "username": username,
+                "full_name": full_name,
+                "role": role,
+                "epoch": int(epoch),
+            },
+            ttl_seconds=3600,
+        )
+        verified = self.signer.verify(token)
+        csrf_val = verified["csrf"] if verified else ""
+        cookie_flags = "HttpOnly; SameSite=Strict; Path=/"
+        if self.cfg.secure_cookies:
+            cookie_flags += "; Secure"
+        return csrf_val, f"rmp_session={token}; {cookie_flags}"
+
     def _require_session(
         self,
         allowed_roles: Optional[Tuple[str, ...]] = None,
@@ -936,6 +958,7 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
             if not session:
                 self._send_json(401, {"error": "Authentication required"})
                 return
+            auth_state = self.db.get_user_auth_state(session["username"]) or {}
             self._send_json(
                 200,
                 {
@@ -943,6 +966,7 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                     "full_name": session["full_name"],
                     "role": session["role"],
                     "csrf_token": session["csrf"],
+                    "totp_enabled": bool(auth_state.get("totp_enabled", 0)),
                 },
             )
             return
@@ -1105,6 +1129,23 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 return
             rows = self.db.list_privacy_requests(patient_code=prof["patient_code"])
             self._send_json(200, {"privacy_requests": rows, "count": len(rows)})
+            return
+
+        if path == "/api/patient/export":
+            session = self._require_session(("patient",), forbidden_msg="Patient account required")
+            if not session:
+                return
+            bundle = self.db.export_patient_dpdp_bundle(session["username"])
+            if not bundle:
+                self._send_json(404, {"error": "Patient profile not found"})
+                return
+            p_code = re.sub(r"[^A-Za-z0-9_-]", "", str(bundle["patient_profile"].get("patient_code", "patient")))
+            self.db.log_audit(p_code or session["username"], f"DPDP_DATA_EXPORT:{p_code}", self._client_ip(), 200)
+            self._send_json(
+                200,
+                bundle,
+                extra_headers={"Content-Disposition": f'attachment; filename="dpdp_export_{p_code}.json"'},
+            )
             return
 
         # Shared Ward Nurse Roster & Notifications (Nurse, Doctor, Admin ONLY — zero billing/admin leak!)
@@ -1410,6 +1451,21 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
             )
             return
 
+        if path == "/api/admin/privacy-requests":
+            session = self._require_session(("admin",), forbidden_msg="Admin privileges required")
+            if not session:
+                return
+            reqs = self.db.list_privacy_requests()
+            self._send_json(200, {"privacy_requests": reqs, "count": len(reqs)})
+            return
+
+        if path == "/api/admin/preflight":
+            session = self._require_session(("admin",), forbidden_msg="Admin privileges required")
+            if not session:
+                return
+            self._send_json(200, {"preflight": run_preflight(self.cfg, self.db)})
+            return
+
         if path == "/robots.txt":
             txt = b"User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /staff\nDisallow: /patient\nDisallow: /api/\n"
             self.send_response(200)
@@ -1595,6 +1651,24 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 self.db.log_audit(username, "LOGIN_DEACTIVATED_ACCOUNT", self._client_ip(), 403)
                 self._send_json(403, {"error": "This account is deactivated. Contact Hospital Administrator."})
                 return
+            if int(user.get("totp_enabled", 0)) == 1:
+                totp_code = str(body.get("totp_code", "")).strip()
+                if not totp_code:
+                    self.db.log_audit(username, "LOGIN_MFA_REQUIRED", self._client_ip(), 401)
+                    self._send_json(
+                        401,
+                        {"error": "Two-factor authenticator code required.", "mfa_required": True},
+                    )
+                    return
+                if not self.db.consume_totp_login_step(username, totp_code):
+                    with self.server._login_lock:  # type: ignore[attr-defined]
+                        self.server._login_failures[username].append(now_m)  # type: ignore[attr-defined]
+                    self.db.log_audit(username, "LOGIN_MFA_FAILED", self._client_ip(), 401)
+                    self._send_json(
+                        401,
+                        {"error": "Invalid or already used authenticator code.", "mfa_required": True},
+                    )
+                    return
             with self.server._login_lock:  # type: ignore[attr-defined]
                 self.server._login_failures[username].clear()  # type: ignore[attr-defined]
             prev_cookie = self.headers.get("Cookie", "")
@@ -1606,20 +1680,12 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                         self.signer.revoke(prev_jar["rmp_session"].value)
                 except Exception:
                     pass
-            token = self.signer.sign(
-                {
-                    "username": user["username"],
-                    "full_name": user["full_name"],
-                    "role": user["role"],
-                    "epoch": int(user.get("session_epoch", 1)),
-                },
-                ttl_seconds=3600,
+            csrf_val, set_cookie = self._mint_session_cookie(
+                user["username"],
+                user["full_name"],
+                user["role"],
+                int(user.get("session_epoch", 1)),
             )
-            verified = self.signer.verify(token)
-            csrf_val = verified["csrf"] if verified else ""
-            cookie_flags = "HttpOnly; SameSite=Strict; Path=/"
-            if self.cfg.secure_cookies:
-                cookie_flags += "; Secure"
             self.db.log_audit(user["username"], "LOGIN_SUCCESS", self._client_ip(), 200)
             self._send_json(
                 200,
@@ -1629,10 +1695,11 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                         "username": user["username"],
                         "full_name": user["full_name"],
                         "role": user["role"],
+                        "totp_enabled": bool(user.get("totp_enabled", 0)),
                     },
                     "csrf_token": csrf_val,
                 },
-                extra_headers={"Set-Cookie": f"rmp_session={token}; {cookie_flags}"},
+                extra_headers={"Set-Cookie": set_cookie},
             )
             return
 
@@ -1907,6 +1974,7 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(400, {"error": "Malformed webhook JSON"})
                 return
             pay_entity = ((wh.get("payload") or {}).get("payment") or {}).get("entity") or {}
+            wh_event = str(wh.get("event") or "").strip().lower()
             event_id = str(self.headers.get("X-Razorpay-Event-Id") or wh.get("event_id") or "").strip()
             order_id = str(pay_entity.get("order_id") or wh.get("order_id") or "").strip()
             payment_id = str(pay_entity.get("id") or wh.get("payment_id") or "").strip()
@@ -1917,12 +1985,16 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
             if not is_new:
                 self._send_json(200, {"message": "Duplicate webhook ignored", "duplicate": True})
                 return
+            if "failed" in wh_event:
+                self.db.log_audit("public", f"WEBHOOK_PAYMENT_FAILED:{order_id}", self._client_ip(), 200)
+                self._send_json(200, {"message": "Payment failure recorded", "duplicate": False, "paid": False, "payment": None})
+                return
             paid = self.db.mark_payment_paid(
                 provider_order_id=order_id,
                 provider_payment_id=payment_id or f"wh_{event_id}",
                 collected_by="razorpay_webhook",
             )
-            self._send_json(200, {"message": "Webhook processed", "duplicate": False, "payment": paid})
+            self._send_json(200, {"message": "Webhook processed", "duplicate": False, "paid": bool(paid), "payment": paid})
             return
 
         # Option A: Receptionist/Admin collects Pay-at-Hospital payment
@@ -2326,27 +2398,164 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
             with self.server._login_lock:  # type: ignore[attr-defined]
                 self.server._login_failures[session["username"]].clear()  # type: ignore[attr-defined]
             auth_state = self.db.get_user_auth_state(session["username"]) or {}
-            new_epoch = int(auth_state.get("session_epoch", 1))
-            new_token = self.signer.sign(
-                {
-                    "username": session["username"],
-                    "full_name": session.get("full_name", session["username"]),
-                    "role": session["role"],
-                    "epoch": new_epoch,
-                },
-                ttl_seconds=3600,
+            new_csrf, set_cookie = self._mint_session_cookie(
+                session["username"],
+                session.get("full_name", session["username"]),
+                session["role"],
+                int(auth_state.get("session_epoch", 1)),
             )
-            verified_new = self.signer.verify(new_token)
-            new_csrf = verified_new["csrf"] if verified_new else ""
-            cookie_flags = "HttpOnly; SameSite=Strict; Path=/"
-            if self.cfg.secure_cookies:
-                cookie_flags += "; Secure"
             self.db.log_audit(session["username"], "PASSWORD_CHANGED", self._client_ip(), 200)
             self._send_json(
                 200,
                 {"message": "Password changed successfully", "csrf_token": new_csrf},
-                extra_headers={"Set-Cookie": f"rmp_session={new_token}; {cookie_flags}"},
+                extra_headers={"Set-Cookie": set_cookie},
             )
+            return
+
+        # Two-Factor Authenticator (RFC 6238 TOTP MFA) Setup / Enable / Disable for Staff & Admin
+        if path == "/api/auth/mfa/setup":
+            session = self._require_session(
+                ("admin", "doctor", "receptionist", "nurse", "pharmacist", "lab_tech", "billing"),
+                check_csrf=True,
+                forbidden_msg="Two-factor authenticator setup is reserved for staff and admin accounts",
+            )
+            if not session:
+                return
+            cur_auth = self.db.get_user_auth_state(session["username"]) or {}
+            if int(cur_auth.get("totp_enabled", 0)) == 1:
+                self._send_json(409, {"error": "Two-factor MFA is already enabled. Disable MFA first before regenerating your key."})
+                return
+            secret_b32 = self.db.begin_totp_setup(session["username"])
+            if not secret_b32:
+                self._send_json(404, {"error": "Staff account not found or inactive"})
+                return
+            issuer = "Shri R.M. Patil Hospital"
+            label = quote(f"{issuer}:{session['username']}", safe=":")
+            otpauth_uri = f"otpauth://totp/{label}?secret={secret_b32}&issuer={quote(issuer)}&digits=6&period=30"
+            self.db.log_audit(session["username"], "MFA_SETUP_STAGED", self._client_ip(), 200)
+            self._send_json(
+                200,
+                {
+                    "secret": secret_b32,
+                    "otpauth_uri": otpauth_uri,
+                    "issuer": issuer,
+                    "instructions": "Add this secret key in Google Authenticator / Authy and confirm with the 6-digit code.",
+                },
+            )
+            return
+
+        if path == "/api/auth/mfa/enable":
+            if not self._check_rate_limit("login", self.cfg.rate_limit_login, 60.0):
+                return
+            session = self._require_session(
+                ("admin", "doctor", "receptionist", "nurse", "pharmacist", "lab_tech", "billing"),
+                check_csrf=True,
+                forbidden_msg="Two-factor authenticator is reserved for staff and admin accounts",
+            )
+            if not session:
+                return
+            body, err = self._read_json_body()
+            if err or body is None:
+                self._send_json(400, {"error": err or "Bad request"})
+                return
+            pw = str(body.get("password", ""))
+            code = str(body.get("totp_code", "")).strip()
+            ok, reason = self.db.enable_totp(session["username"], pw, code)
+            if not ok:
+                status_c = 401 if reason == "wrong_password" else (404 if reason == "not_found" else 400)
+                msg = (
+                    "Current password is incorrect."
+                    if reason == "wrong_password"
+                    else ("Run Setup TOTP first to generate a key." if reason == "no_setup" else "Invalid 6-digit authenticator code.")
+                )
+                self._send_json(status_c, {"error": msg})
+                return
+            auth_state = self.db.get_user_auth_state(session["username"]) or {}
+            new_csrf, set_cookie = self._mint_session_cookie(
+                session["username"],
+                session.get("full_name", session["username"]),
+                session["role"],
+                int(auth_state.get("session_epoch", 1)),
+            )
+            self.db.log_audit(session["username"], "MFA_ENABLED", self._client_ip(), 200)
+            self._send_json(
+                200,
+                {"message": "Two-factor authenticator enabled cleanly", "totp_enabled": True, "csrf_token": new_csrf},
+                extra_headers={"Set-Cookie": set_cookie},
+            )
+            return
+
+        if path == "/api/auth/mfa/disable":
+            if not self._check_rate_limit("login", self.cfg.rate_limit_login, 60.0):
+                return
+            session = self._require_session(
+                ("admin", "doctor", "receptionist", "nurse", "pharmacist", "lab_tech", "billing"),
+                check_csrf=True,
+                forbidden_msg="Staff and admin accounts only",
+            )
+            if not session:
+                return
+            body, err = self._read_json_body()
+            if err or body is None:
+                self._send_json(400, {"error": err or "Bad request"})
+                return
+            pw = str(body.get("password", ""))
+            code = str(body.get("totp_code", "")).strip()
+            ok, reason = self.db.disable_totp(session["username"], pw, code)
+            if not ok:
+                status_c = 401 if reason == "wrong_password" else (404 if reason == "not_found" else 400)
+                self._send_json(
+                    status_c,
+                    {"error": "Current password is incorrect." if reason == "wrong_password" else "Valid 6-digit authenticator code required to disable MFA."},
+                )
+                return
+            auth_state = self.db.get_user_auth_state(session["username"]) or {}
+            new_csrf, set_cookie = self._mint_session_cookie(
+                session["username"],
+                session.get("full_name", session["username"]),
+                session["role"],
+                int(auth_state.get("session_epoch", 1)),
+            )
+            self.db.log_audit(session["username"], "MFA_DISABLED", self._client_ip(), 200)
+            self._send_json(
+                200,
+                {"message": "Two-factor authenticator disabled", "totp_enabled": False, "csrf_token": new_csrf},
+                extra_headers={"Set-Cookie": set_cookie},
+            )
+            return
+
+        if path == "/api/admin/users/reset-mfa":
+            session = self._require_session(("admin",), check_csrf=True, forbidden_msg="Admin privileges required")
+            if not session:
+                return
+            body, err = self._read_json_body()
+            if err or body is None:
+                self._send_json(400, {"error": err or "Bad request"})
+                return
+            target_u = str(body.get("username", "")).strip().lower()
+            if not target_u:
+                self._send_json(400, {"error": "Username is required."})
+                return
+            ok = self.db.admin_reset_user_mfa(target_u)
+            if not ok:
+                self._send_json(404, {"error": "Staff account not found"})
+                return
+            self.db.log_audit(session["username"], f"ADMIN_RESET_MFA:{target_u}", self._client_ip(), 200)
+            self._send_json(200, {"message": f"Two-factor MFA cleared for {target_u}"})
+            return
+
+        if path == "/api/admin/backup":
+            session = self._require_session(("admin",), check_csrf=True, forbidden_msg="Admin privileges required")
+            if not session:
+                return
+            try:
+                res = run_backup(db_path=self.cfg.db_path)
+            except Exception:
+                self.db.log_audit(session["username"], "ADMIN_BACKUP_FAILED", self._client_ip(), 500)
+                self._send_json(500, {"error": "Backup failed"})
+                return
+            self.db.log_audit(session["username"], f"ADMIN_BACKUP_CREATED:{res['sha256'][:12]}", self._client_ip(), 201)
+            self._send_json(201, {"message": "Verified WAL backup created", "backup": res})
             return
 
         # Admin-Only Individual Staff Account Creation & Password Assignment
@@ -2961,6 +3170,32 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 return
             self.db.log_audit(session["username"], "PATIENT_PROFILE_UPDATE", self._client_ip(), 200)
             self._send_json(200, {"message": "Profile updated"})
+            return
+
+        if path.startswith("/api/admin/privacy-requests/"):
+            session = self._require_session(("admin",), check_csrf=True, forbidden_msg="Admin privileges required")
+            if not session:
+                return
+            try:
+                req_id = int(path.rsplit("/", 1)[-1])
+            except ValueError:
+                self._send_json(400, {"error": "Invalid privacy request ID"})
+                return
+            body, err = self._read_json_body()
+            if err or body is None:
+                self._send_json(400, {"error": err or "Bad request"})
+                return
+            next_st = str(body.get("status", "")).strip().lower()
+            note = sanitize_text(str(body.get("resolution_note", "")), 300)
+            rec, u_err = self.db.update_privacy_request(req_id, next_st, session["username"], resolution_note=note)
+            if u_err == "invalid_status":
+                self._send_json(400, {"error": "Status must be submitted, in_review, completed, or retained_legal."})
+                return
+            if u_err == "not_found" or not rec:
+                self._send_json(404, {"error": "Privacy request not found"})
+                return
+            self.db.log_audit(session["username"], f"PRIVACY_REQUEST_UPDATED:{rec['request_code']}:{next_st}", self._client_ip(), 200)
+            self._send_json(200, {"message": "Privacy request updated", "privacy_request": rec})
             return
 
         if path.startswith("/api/admin/users/"):

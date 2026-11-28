@@ -200,6 +200,7 @@
           <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px">
             <button id="pat-consent-grant" type="button" class="btn-teal">Grant SMS Consent</button>
             <button id="pat-consent-withdraw" type="button" class="btn-out">Withdraw Consent</button>
+            <button id="pat-export-data-btn" type="button" class="btn-gold">Download My Data (JSON)</button>
           </div>
           <div style="display:grid;grid-template-columns:1fr 1fr auto;gap:8px;margin-bottom:8px">
             <select id="pat-privacy-type" class="sel">
@@ -374,7 +375,7 @@
       const privRes = await apiFetch("/api/patient/privacy-requests");
       const privs = (privRes.ok && privRes.data.privacy_requests) ? privRes.data.privacy_requests : [];
       document.getElementById("pat-privacy-list").innerHTML = privs.map(p =>
-        `<div class="row-item" style="padding:7px 10px"><span style="font-family:monospace;color:#00768A">${escHtml(p.request_code)} · ${escHtml(p.request_type)}</span><span class="badge">${escHtml(p.status || "received")}</span></div>`
+        `<div class="row-item" style="padding:7px 10px"><div><span style="font-family:monospace;color:#00768A">${escHtml(p.request_code)} · ${escHtml(p.request_type)}</span>${p.resolution_note ? `<div style="font-size:11px;color:#475569">${escHtml(p.resolution_note)}</div>` : ""}</div><span class="badge">${escHtml(p.status || "received")}</span></div>`
       ).join("");
     }
     document.getElementById("patient-register-form").addEventListener("submit", async function (e) {
@@ -436,6 +437,18 @@
     document.getElementById("pat-consent-withdraw").addEventListener("click", async () => {
       const r = await apiFetch("/api/patient/consent", { method: "POST", body: JSON.stringify({ purpose: "appointment_sms_reminders", granted: false }) });
       document.getElementById("pat-privacy-status").textContent = r.ok ? "SMS reminder consent WITHDRAWN (timestamp logged)." : (r.data.error || "Error");
+    });
+    document.getElementById("pat-export-data-btn").addEventListener("click", async () => {
+      const r = await apiFetch("/api/patient/export");
+      if (!r.ok) { showToast(r.data.error || "Export failed", "red"); return; }
+      const blob = new Blob([JSON.stringify(r.data, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      const code = (state.patientProfile && state.patientProfile.patient_code) || "patient";
+      a.href = url; a.download = `dpdp_export_${code}.json`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showToast("DPDP personal data export downloaded.");
     });
     document.getElementById("pat-privacy-erasure").addEventListener("click", async () => {
       const reqType = (document.getElementById("pat-privacy-type")?.value) || "correction";

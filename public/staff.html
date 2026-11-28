@@ -873,6 +873,11 @@
           <input type="password" id="staff-pass" class="inp" required placeholder="Enter your password"
             autocomplete="current-password" />
         </div>
+        <div id="staff-mfa-wrap" class="fld hidden">
+          <label for="staff-totp">2FA Authenticator Code (6 digits)</label>
+          <input type="text" id="staff-totp" class="inp" inputmode="numeric" maxlength="6" pattern="[0-9]{6}"
+            placeholder="123456" autocomplete="one-time-code" />
+        </div>
         <button type="submit" id="login-submit-btn" class="btn-primary">Sign In Securely</button>
       </form>
 
@@ -1403,6 +1408,31 @@
                 </div>
               </form>
             </div>
+
+            <div class="panel panel-body" style="margin-top:16px">
+              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px">
+                <div>
+                  <h2 class="panel-title" style="margin-bottom:2px">Two-Factor Authenticator (RFC 6238 TOTP MFA)</h2>
+                  <div class="panel-sub">Protect your clinical login with a 6-digit authenticator app code (Google Authenticator / Authy).</div>
+                </div>
+                <span id="staff-mfa-badge" class="badge b-amber">MFA OFF</span>
+              </div>
+              <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px">
+                <button type="button" id="staff-mfa-setup-btn" class="btn-out">Generate New Authenticator Key</button>
+              </div>
+              <div id="staff-mfa-setup-box" class="hidden" style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;padding:12px;margin-bottom:12px;font-size:12.5px">
+                <div><strong>Manual Setup Secret:</strong> <code id="staff-mfa-secret" style="color:#00768A;font-weight:800"></code></div>
+                <div style="margin-top:4px;word-break:break-all;color:#475569"><strong>URI:</strong> <code id="staff-mfa-uri"></code></div>
+              </div>
+              <form id="staff-mfa-form" class="grid-2" style="max-width:680px;align-items:end">
+                <div class="fld" style="margin:0"><label for="staff-mfa-pass">Current Password</label><input id="staff-mfa-pass" type="password" required class="inp" /></div>
+                <div class="fld" style="margin:0"><label for="staff-mfa-code">6-Digit Authenticator Code</label><input id="staff-mfa-code" type="text" required pattern="[0-9]{6}" maxlength="6" placeholder="123456" class="inp" /></div>
+                <div style="grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;gap:10px">
+                  <span id="staff-mfa-msg" style="font-size:12px;font-family:monospace;color:#00768A"></span>
+                  <button type="submit" id="staff-mfa-toggle-btn" class="btn-gold">Enable TOTP MFA</button>
+                </div>
+              </form>
+            </div>
           </section>
         </main>
       </div>
@@ -1550,11 +1580,25 @@
         e.preventDefault();
         var err = document.getElementById('login-error');
         err.classList.add('hidden');
+        var payload = {
+          username: document.getElementById('staff-user').value.trim().toLowerCase(),
+          password: document.getElementById('staff-pass').value
+        };
+        var totpVal = (document.getElementById('staff-totp').value || '').trim();
+        if (totpVal) payload.totp_code = totpVal;
         fetch('/api/auth/login', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ username: document.getElementById('staff-user').value.trim().toLowerCase(), password: document.getElementById('staff-pass').value })
+          body: JSON.stringify(payload)
         }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (res) {
-          if (!res.ok) { err.textContent = res.d.error || 'Invalid username or password.'; err.classList.remove('hidden'); return; }
+          if (!res.ok) {
+            if (res.d && res.d.mfa_required) {
+              document.getElementById('staff-mfa-wrap').classList.remove('hidden');
+              document.getElementById('staff-totp').focus();
+            }
+            err.textContent = res.d.error || 'Invalid username or password.';
+            err.classList.remove('hidden');
+            return;
+          }
           if (res.d.user && res.d.user.role === 'patient') {
             var tok = res.d.csrf_token || '';
             fetch('/api/auth/logout', { method: 'POST', headers: { 'X-CSRF-Token': tok } }).catch(function () { });
@@ -1562,6 +1606,8 @@
             err.classList.remove('hidden');
             return;
           }
+          document.getElementById('staff-totp').value = '';
+          document.getElementById('staff-mfa-wrap').classList.add('hidden');
           enterPortal(res.d.user, res.d.csrf_token || '');
         }).catch(function () {
           err.textContent = 'Unable to reach server.';
@@ -1591,6 +1637,7 @@
         document.getElementById('portal-role-badge').textContent = role.toUpperCase();
         document.getElementById('sb-role-sub').textContent = (user.full_name || user.username) + ' (' + role + ')';
         document.getElementById('kpi-user').textContent = user.full_name || user.username;
+        syncMfaBadge(!!user.totp_enabled);
         document.getElementById('kpi-scope').textContent = role === 'doctor' ? 'Own Patients Only' : (role === 'billing' ? 'Fees & Refunds' : 'All Departments');
         document.getElementById('admin-center-link').classList.toggle('hidden', role !== 'admin');
 
@@ -2142,6 +2189,50 @@
         });
       });
 
+      function syncMfaBadge(enabled) {
+        var b = document.getElementById('staff-mfa-badge');
+        var btn = document.getElementById('staff-mfa-toggle-btn');
+        var setupBtn = document.getElementById('staff-mfa-setup-btn');
+        if (b) { b.textContent = enabled ? 'MFA ENABLED' : 'MFA OFF'; b.className = 'badge ' + (enabled ? 'b-green' : 'b-amber'); }
+        if (btn) btn.textContent = enabled ? 'Disable TOTP MFA' : 'Enable TOTP MFA';
+        if (setupBtn) setupBtn.disabled = !!enabled;
+        if (currentUser) currentUser.totp_enabled = !!enabled;
+      }
+
+      document.getElementById('staff-mfa-setup-btn').addEventListener('click', function () {
+        var st = document.getElementById('staff-mfa-msg');
+        st.textContent = '';
+        fetch('/api/auth/mfa/setup', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken }, body: '{}' })
+          .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+          .then(function (res) {
+            if (!res.ok) { st.textContent = res.d.error || 'Setup failed'; toast(res.d.error || 'Setup failed', 'red'); return; }
+            document.getElementById('staff-mfa-secret').textContent = res.d.secret || '';
+            document.getElementById('staff-mfa-uri').textContent = res.d.otpauth_uri || '';
+            document.getElementById('staff-mfa-setup-box').classList.remove('hidden');
+            toast('Add key to authenticator app and confirm with 6-digit code.');
+          });
+      });
+
+      document.getElementById('staff-mfa-form').addEventListener('submit', function (e) {
+        e.preventDefault();
+        var st = document.getElementById('staff-mfa-msg');
+        var enabled = !!(currentUser && currentUser.totp_enabled);
+        var url = enabled ? '/api/auth/mfa/disable' : '/api/auth/mfa/enable';
+        fetch(url, {
+          method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+          body: JSON.stringify({ password: document.getElementById('staff-mfa-pass').value, totp_code: document.getElementById('staff-mfa-code').value.trim() })
+        }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (res) {
+          st.textContent = res.ok ? (res.d.message || 'Updated') : (res.d.error || 'Failed');
+          if (res.ok) {
+            if (res.d.csrf_token) csrfToken = res.d.csrf_token;
+            document.getElementById('staff-mfa-form').reset();
+            document.getElementById('staff-mfa-setup-box').classList.add('hidden');
+            syncMfaBadge(!!res.d.totp_enabled);
+            toast(res.d.message || 'MFA updated!');
+          } else toast(res.d.error || 'MFA update failed', 'red');
+        });
+      });
+
       document.getElementById('contact-form').addEventListener('submit', function (e) {
         e.preventDefault();
         var st = document.getElementById('contact-msg');
@@ -2189,7 +2280,14 @@
       document.getElementById('refresh-btn').addEventListener('click', loadRoleData);
       document.getElementById('staff-logout-btn').addEventListener('click', function () {
         fetch('/api/auth/logout', { method: 'POST', headers: { 'X-CSRF-Token': csrfToken } })
-          .finally(function () { currentUser = null; csrfToken = ''; allAppts = []; dashWrap.classList.add('hidden'); loginCard.classList.remove('hidden'); });
+          .finally(function () {
+            currentUser = null; csrfToken = ''; allAppts = [];
+            document.getElementById('staff-mfa-setup-box').classList.add('hidden');
+            document.getElementById('staff-mfa-wrap').classList.add('hidden');
+            document.getElementById('staff-totp').value = '';
+            document.getElementById('staff-mfa-msg').textContent = '';
+            dashWrap.classList.add('hidden'); loginCard.classList.remove('hidden');
+          });
       });
 
       fetch('/api/health').then(function (r) { return r.ok ? r.json() : null; }).then(function (h) {
@@ -2209,7 +2307,7 @@
             err.textContent = 'Signed in as Patient. Open /patient or sign in below with staff credentials.';
             err.classList.remove('hidden');
           } else {
-            enterPortal({ username: me.username, full_name: me.full_name, role: me.role }, me.csrf_token || '');
+            enterPortal({ username: me.username, full_name: me.full_name, role: me.role, totp_enabled: !!me.totp_enabled }, me.csrf_token || '');
           }
         }
       }).catch(function () { });

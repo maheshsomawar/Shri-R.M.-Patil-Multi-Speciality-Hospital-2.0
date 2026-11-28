@@ -8,6 +8,7 @@ Database layer for Shri R.M. Patil Multi Speciality Hospital.
 - Daily & monthly appointment summaries scoped by doctor
 """
 
+import base64
 import contextlib
 import hashlib
 import hmac
@@ -15,9 +16,10 @@ import json
 import os
 import secrets
 import sqlite3
+import struct
 import threading
 import time
-from migrations import ist_today, run_migrations
+from migrations import ist_now_iso, ist_today, run_migrations
 from typing import Any, Dict, List, Optional, Tuple
 
 from datetime import datetime as _dt
@@ -38,6 +40,52 @@ def _hhmm_to_min(hhmm: str) -> int:
 
 def _min_to_hhmm(total: int) -> str:
     return f"{total // 60:02d}:{total % 60:02d}"
+
+
+def generate_totp_secret() -> str:
+    """Generate a random 160-bit Base32 TOTP secret (compatible with Google/Microsoft Authenticator)."""
+    return base64.b32encode(secrets.token_bytes(20)).decode("ascii").rstrip("=")
+
+
+def compute_totp(secret_b32: str, step: int) -> str:
+    """Compute 6-digit RFC 6238 HMAC-SHA1 TOTP code for a 30-second counter step."""
+    cleaned = "".join((secret_b32 or "").strip().upper().split())
+    pad = (-len(cleaned)) % 8
+    key = base64.b32decode(cleaned + ("=" * pad), casefold=True)
+    msg = struct.pack(">Q", step)
+    digest = hmac.new(key, msg, hashlib.sha1).digest()
+    offset = digest[-1] & 0x0F
+    code_int = (
+        ((digest[offset] & 0x7F) << 24)
+        | ((digest[offset + 1] & 0xFF) << 16)
+        | ((digest[offset + 2] & 0xFF) << 8)
+        | (digest[offset + 3] & 0xFF)
+    ) % 1_000_000
+    return f"{code_int:06d}"
+
+
+def verify_totp_code(
+    secret_b32: str,
+    code: str,
+    last_used_step: int = 0,
+    now_ts: Optional[float] = None,
+) -> Tuple[bool, int]:
+    """Verify a 6-digit TOTP code across [-1, 0, +1] steps while blocking same-step replays."""
+    cleaned_code = (code or "").strip()
+    if not secret_b32 or not cleaned_code.isdigit() or len(cleaned_code) != 6:
+        return False, 0
+    cur_step = int(now_ts if now_ts is not None else time.time()) // 30
+    min_allowed = int(last_used_step or 0)
+    try:
+        for offset in (-1, 0, 1):
+            cand_step = cur_step + offset
+            if cand_step <= min_allowed:
+                continue
+            if hmac.compare_digest(compute_totp(secret_b32, cand_step), cleaned_code):
+                return True, cand_step
+    except Exception:
+        return False, 0
+    return False, 0
 
 
 SCRYPT_N = 16384
@@ -191,16 +239,30 @@ class HospitalDB:
     def get_user_by_username(self, username: str) -> Optional[Dict[str, Any]]:
         with self._connect() as conn:
             row = conn.execute(
-                "SELECT id, username, full_name, role, department, password_hash, COALESCE(active, 1) AS active, COALESCE(session_epoch, 1) AS session_epoch FROM users WHERE username = ?",
+                """
+                SELECT id, username, full_name, role, department, password_hash,
+                       COALESCE(active, 1) AS active,
+                       COALESCE(session_epoch, 1) AS session_epoch,
+                       COALESCE(totp_enabled, 0) AS totp_enabled,
+                       COALESCE(totp_secret, '') AS totp_secret,
+                       COALESCE(totp_last_step, 0) AS totp_last_step
+                FROM users WHERE username = ?
+                """,
                 (username,),
             ).fetchone()
             return dict(row) if row else None
 
     def get_user_auth_state(self, username: str) -> Optional[Dict[str, Any]]:
-        """Lightweight lookup of active status and session_epoch for instant token revocation."""
+        """Lightweight lookup of active status, role, MFA flag, and session_epoch."""
         with self._connect() as conn:
             row = conn.execute(
-                "SELECT role, COALESCE(active, 1) AS active, COALESCE(session_epoch, 1) AS session_epoch FROM users WHERE username = ?",
+                """
+                SELECT role,
+                       COALESCE(active, 1) AS active,
+                       COALESCE(session_epoch, 1) AS session_epoch,
+                       COALESCE(totp_enabled, 0) AS totp_enabled
+                FROM users WHERE username = ?
+                """,
                 (username,),
             ).fetchone()
             return dict(row) if row else None
@@ -1407,6 +1469,74 @@ class HospitalDB:
                     "created_at": now,
                 }
 
+    def update_privacy_request(
+        self, request_id: int, status: str, resolved_by: str, resolution_note: str = ""
+    ) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+        if status not in ("submitted", "in_review", "completed", "retained_legal"):
+            return None, "invalid_status"
+        now = int(time.time())
+        res_ts = now if status in ("completed", "retained_legal") else None
+        with self._booking_lock:
+            with self._connect() as conn:
+                existing = conn.execute(
+                    "SELECT * FROM privacy_requests WHERE id = ?", (request_id,)
+                ).fetchone()
+                if not existing:
+                    return None, "not_found"
+                conn.execute(
+                    """
+                    UPDATE privacy_requests
+                    SET status = ?, resolved_at = ?, resolved_by = ?, resolution_note = ?
+                    WHERE id = ?
+                    """,
+                    (status, res_ts, resolved_by, resolution_note, request_id),
+                )
+                updated = conn.execute(
+                    "SELECT * FROM privacy_requests WHERE id = ?", (request_id,)
+                ).fetchone()
+                return (dict(updated) if updated else None), None
+
+    def export_patient_dpdp_bundle(self, username: str) -> Optional[Dict[str, Any]]:
+        """Assemble a machine-readable DPDP Act 2023 personal data export strictly for the owning patient."""
+        prof = self.get_patient_profile(username)
+        if not prof:
+            return None
+        p_code = prof["patient_code"]
+        p_mob = prof["mobile"]
+        with self._connect() as conn:
+            consents = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT purpose, consent_version, granted, granted_at, withdrawn_at FROM patient_consents WHERE patient_code = ? ORDER BY id ASC",
+                    (p_code,),
+                ).fetchall()
+            ]
+            invoices = [
+                dict(r)
+                for r in conn.execute(
+                    """
+                    SELECT i.invoice_number, a.appointment_number, i.consultation_inr, i.lab_inr,
+                           i.pharmacy_inr, i.total_inr, i.status, i.created_at
+                    FROM invoices i
+                    JOIN appointments a ON a.id = i.appointment_id
+                    WHERE a.patient_code = ? OR a.mobile = ?
+                    ORDER BY i.id DESC
+                    """,
+                    (p_code, p_mob),
+                ).fetchall()
+            ]
+        return {
+            "dpdp_notice": "Patient Data Portability Export under DPDP Act 2023",
+            "exported_at_ist": ist_now_iso(),
+            "hospital": "Shri R.M. Patil Multi Speciality Hospital & Trauma Care, Chakur",
+            "patient_profile": prof,
+            "consents": consents,
+            "privacy_requests": self.list_privacy_requests(patient_code=p_code),
+            "appointments": self.list_patient_appointments(p_code, p_mob),
+            "prescriptions": self.list_patient_prescriptions(p_code, p_mob),
+            "invoices": invoices,
+        }
+
     def list_privacy_requests(self, patient_code: Optional[str] = None) -> List[Dict[str, Any]]:
         with self._connect() as conn:
             if patient_code:
@@ -1837,12 +1967,13 @@ class HospitalDB:
                 return True, "ok"
 
     def list_staff_users(self) -> List[Dict[str, Any]]:
-        """Return non-patient staff accounts (zero password hashes or raw recovery contacts exposed)."""
+        """Return non-patient staff accounts (zero password hashes or TOTP secrets exposed)."""
         with self._connect() as conn:
             rows = conn.execute(
                 """
                 SELECT id, username, full_name, role, COALESCE(department, '') AS department,
                        COALESCE(active, 1) AS active,
+                       COALESCE(totp_enabled, 0) AS totp_enabled,
                        CASE WHEN COALESCE(email, '') != '' OR COALESCE(phone, '') != '' THEN 1 ELSE 0 END AS has_recovery_contact,
                        created_at
                 FROM users
@@ -1851,6 +1982,123 @@ class HospitalDB:
                 """
             ).fetchall()
             return [dict(r) for r in rows]
+
+    def begin_totp_setup(self, username: str) -> Optional[str]:
+        """Generate and stage an unactivated TOTP secret for an active non-patient staff account."""
+        secret_b32 = generate_totp_secret()
+        with self._booking_lock:
+            with self._connect() as conn:
+                cur = conn.execute(
+                    """
+                    UPDATE users
+                    SET totp_secret = ?, totp_enabled = 0, totp_last_step = 0
+                    WHERE username = ? AND role != 'patient' AND COALESCE(active, 1) = 1
+                    """,
+                    (secret_b32, username),
+                )
+                return secret_b32 if cur.rowcount > 0 else None
+
+    def enable_totp(self, username: str, password: str, code: str) -> Tuple[bool, str]:
+        """Verify password + live 6-digit TOTP code, activate MFA, and rotate session_epoch."""
+        with self._booking_lock:
+            with self._connect() as conn:
+                row = conn.execute(
+                    """
+                    SELECT id, password_hash, COALESCE(active, 1) AS active,
+                           COALESCE(totp_secret, '') AS totp_secret
+                    FROM users WHERE username = ? AND role != 'patient'
+                    """,
+                    (username,),
+                ).fetchone()
+                if not row or int(row["active"]) == 0:
+                    return False, "not_found"
+                if not verify_password(password, row["password_hash"]):
+                    return False, "wrong_password"
+                if not row["totp_secret"]:
+                    return False, "no_setup"
+                ok, step = verify_totp_code(row["totp_secret"], code, last_used_step=0)
+                if not ok:
+                    return False, "invalid_code"
+                conn.execute(
+                    """
+                    UPDATE users
+                    SET totp_enabled = 1, totp_last_step = ?, session_epoch = COALESCE(session_epoch, 1) + 1
+                    WHERE id = ?
+                    """,
+                    (step, row["id"]),
+                )
+                return True, "ok"
+
+    def disable_totp(self, username: str, password: str, code: str) -> Tuple[bool, str]:
+        """Verify current password + live TOTP code, disable MFA, and rotate session_epoch."""
+        with self._booking_lock:
+            with self._connect() as conn:
+                row = conn.execute(
+                    """
+                    SELECT id, password_hash, COALESCE(active, 1) AS active,
+                           COALESCE(totp_enabled, 0) AS totp_enabled,
+                           COALESCE(totp_secret, '') AS totp_secret,
+                           COALESCE(totp_last_step, 0) AS totp_last_step
+                    FROM users WHERE username = ? AND role != 'patient'
+                    """,
+                    (username,),
+                ).fetchone()
+                if not row or int(row["active"]) == 0:
+                    return False, "not_found"
+                if not verify_password(password, row["password_hash"]):
+                    return False, "wrong_password"
+                if int(row["totp_enabled"]) == 1:
+                    ok, _ = verify_totp_code(row["totp_secret"], code, last_used_step=int(row["totp_last_step"]))
+                    if not ok:
+                        return False, "invalid_code"
+                conn.execute(
+                    """
+                    UPDATE users
+                    SET totp_enabled = 0, totp_secret = '', totp_last_step = 0,
+                        session_epoch = COALESCE(session_epoch, 1) + 1
+                    WHERE id = ?
+                    """,
+                    (row["id"],),
+                )
+                return True, "ok"
+
+    def consume_totp_login_step(self, username: str, code: str) -> bool:
+        """Atomically verify and consume one 30-second TOTP step during staff login (prevents OTP replay)."""
+        with self._booking_lock:
+            with self._connect() as conn:
+                row = conn.execute(
+                    """
+                    SELECT id, COALESCE(totp_enabled, 0) AS totp_enabled,
+                           COALESCE(totp_secret, '') AS totp_secret,
+                           COALESCE(totp_last_step, 0) AS totp_last_step
+                    FROM users WHERE username = ?
+                    """,
+                    (username,),
+                ).fetchone()
+                if not row or int(row["totp_enabled"]) != 1:
+                    return False
+                ok, matched_step = verify_totp_code(
+                    row["totp_secret"], code, last_used_step=int(row["totp_last_step"])
+                )
+                if not ok:
+                    return False
+                conn.execute("UPDATE users SET totp_last_step = ? WHERE id = ?", (matched_step, row["id"]))
+                return True
+
+    def admin_reset_user_mfa(self, username: str) -> bool:
+        """Emergency Admin MFA reset: clears TOTP and invalidates prior sessions."""
+        with self._booking_lock:
+            with self._connect() as conn:
+                cur = conn.execute(
+                    """
+                    UPDATE users
+                    SET totp_enabled = 0, totp_secret = '', totp_last_step = 0,
+                        session_epoch = COALESCE(session_epoch, 1) + 1
+                    WHERE username = ? AND role != 'patient'
+                    """,
+                    (username,),
+                )
+                return cur.rowcount > 0
 
     def create_staff_user(
         self, username: str, full_name: str, role: str, department: str, password: str

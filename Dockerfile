@@ -10,7 +10,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 RUN useradd --create-home --shell /usr/sbin/nologin hospital
 WORKDIR /app
 
-COPY server.py db.py migrations.py backup_db.py db_optimize.py ./
+COPY server.py db.py migrations.py backup_db.py preflight.py db_optimize.py ./
 COPY public ./public
 
 RUN mkdir -p /app/data /app/backups && chown -R hospital:hospital /app
