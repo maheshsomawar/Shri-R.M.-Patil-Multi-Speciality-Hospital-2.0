@@ -929,6 +929,8 @@
           <button type="button" class="sb-btn" data-sec="prescriptions" data-roles="doctor">Write Prescription</button>
           <button type="button" class="sb-btn" data-sec="nurse" data-roles="admin,doctor,nurse">Ward Nurse
             Alerts</button>
+          <button type="button" class="sb-btn" data-sec="ipd" data-roles="admin,doctor,nurse,receptionist,billing">IPD
+            Wards &amp; Beds</button>
           <button type="button" class="sb-btn" data-sec="holidays" data-roles="admin,doctor">OPD Leave &amp;
             Holidays</button>
           <button type="button" class="sb-btn" data-sec="billing" data-roles="admin,billing,receptionist">Hospital
@@ -1308,6 +1310,65 @@
             </div>
           </section>
 
+          <!-- SECTION: IPD WARD & BED MANAGEMENT (Admin, Doctor, Nurse, Receptionist, Billing) -->
+          <section id="sec-ipd" class="sec-view hidden">
+            <div class="panel">
+              <div class="panel-head">
+                <div>
+                  <h2 class="panel-title">IPD Ward &amp; Bed Management</h2>
+                  <div class="panel-sub">Real-time bed map with atomic admission locks, nurse maintenance toggles &amp;
+                    doctor-authorized discharge billing</div>
+                </div>
+              </div>
+              <div class="panel-body">
+                <div class="kpi-grid" style="margin-bottom:18px">
+                  <div class="kpi">
+                    <div class="kpi-k">Total Beds</div>
+                    <div class="kpi-v" id="ipd-total">0</div>
+                  </div>
+                  <div class="kpi">
+                    <div class="kpi-k">Available</div>
+                    <div class="kpi-v green" id="ipd-avail">0</div>
+                  </div>
+                  <div class="kpi">
+                    <div class="kpi-k">Occupied</div>
+                    <div class="kpi-v amber" id="ipd-occ">0</div>
+                  </div>
+                  <div class="kpi">
+                    <div class="kpi-k">Maintenance</div>
+                    <div class="kpi-v teal" id="ipd-maint">0</div>
+                  </div>
+                </div>
+
+                <form id="ipd-admit-form" class="hidden form-bar"
+                  style="padding:14px;border:1px solid #e2e8f0;border-radius:14px;background:#f8fafc">
+                  <select id="ipd-bed-id" class="sel" style="width:210px" required></select>
+                  <input type="text" id="ipd-p-name" class="inp" style="width:170px" maxlength="80"
+                    placeholder="Patient full name *" required />
+                  <input type="tel" id="ipd-p-mobile" class="inp" style="width:140px" maxlength="15"
+                    placeholder="10-digit mobile" />
+                  <select id="ipd-doc" class="sel" style="width:185px">
+                    <option value="dr_rohan">Dr. Rohan Patil</option>
+                    <option value="dr_rahul">Dr. Rahul Patil</option>
+                    <option value="dr_manjusha">Dr. Manjusha Patil</option>
+                    <option value="dr_snehal">Dr. Snehal Patil</option>
+                  </select>
+                  <input type="text" id="ipd-diag" class="inp" style="flex:1;min-width:170px" maxlength="200"
+                    placeholder="Admission reason / diagnosis" />
+                  <button type="submit" class="btn-gold">Admit to Bed</button>
+                </form>
+
+                <div style="font-size:12px;font-weight:800;text-transform:uppercase;color:#00768A;margin-bottom:8px">
+                  Live Ward Bed Map</div>
+                <div id="ipd-beds-grid" class="grid-4" style="margin-bottom:20px"></div>
+
+                <div style="font-size:12px;font-weight:800;text-transform:uppercase;color:#475569;margin-bottom:8px">
+                  IPD Admissions &amp; Discharge Ledger</div>
+                <div id="ipd-admissions-list" style="display:flex;flex-direction:column;gap:8px;font-size:13px"></div>
+              </div>
+            </div>
+          </section>
+
           <!-- SECTION: PERSONAL PASSWORD & RECOVERY CONTACT (ALL ROLES) -->
           <section id="sec-profile" class="sec-view hidden">
             <div class="grid-2">
@@ -1385,11 +1446,19 @@
           data-tpl="Please bring previous prescriptions, lab reports, or X-rays for review.">Bring Reports</button>
       </div>
       <form id="notify-form">
+        <div class="fld">
+          <label for="notify-channel">Delivery Channel</label>
+          <select id="notify-channel" class="sel">
+            <option value="sms">SMS Only</option>
+            <option value="whatsapp">WhatsApp Only</option>
+            <option value="both">SMS + WhatsApp</option>
+          </select>
+        </div>
         <div class="fld"><textarea id="notify-input" class="txt" rows="3" maxlength="260" required
-            placeholder="Enter patient SMS message..."></textarea></div>
+            placeholder="Enter patient SMS / WhatsApp message..."></textarea></div>
         <div style="display:flex;justify-content:flex-end;gap:8px">
           <button type="button" id="notify-cancel" class="btn-out">Cancel</button>
-          <button type="submit" class="btn-teal">Send SMS</button>
+          <button type="submit" class="btn-teal">Send Alert</button>
         </div>
       </form>
     </div>
@@ -1593,8 +1662,9 @@
             var a = allAppts.find(function (x) { return x.id === id; });
             if (!a) return;
             notifyApptId = id;
-            document.getElementById('notify-title').textContent = 'SMS ' + a.first_name + ' ' + a.last_name;
+            document.getElementById('notify-title').textContent = 'SMS / WhatsApp ' + a.first_name + ' ' + a.last_name;
             document.getElementById('notify-meta').textContent = a.appointment_number + ' · +91 ' + a.mobile;
+            document.getElementById('notify-channel').value = 'sms';
             document.getElementById('notify-input').value = '';
             document.getElementById('notify-modal').classList.remove('hidden');
           });
@@ -1645,13 +1715,14 @@
       document.getElementById('notify-form').addEventListener('submit', function (e) {
         e.preventDefault();
         if (!notifyApptId) return;
+        var ch = document.getElementById('notify-channel').value || 'sms';
         fetch('/api/staff/appointments/' + encodeURIComponent(notifyApptId) + '/notify', {
           method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
-          body: JSON.stringify({ message: document.getElementById('notify-input').value.trim() })
+          body: JSON.stringify({ message: document.getElementById('notify-input').value.trim(), channel: ch })
         }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (res) {
           document.getElementById('notify-modal').classList.add('hidden');
-          if (res.ok) toast('Patient SMS sent!');
-          else toast(res.d.error || 'SMS failed', 'red');
+          if (res.ok) toast('Patient notification dispatched (' + ch.toUpperCase() + ')!');
+          else toast(res.d.error || 'Notification failed', 'red');
         });
       });
 
@@ -1801,6 +1872,81 @@
             document.getElementById('holidays-list').innerHTML = hols.length ? hols.map(function (h) {
               return '<div class="row-card"><span><strong>' + esc(h.doctor_name || h.doctor_username) + '</strong> · ' + esc(h.reason) + '</span><span style="font-family:monospace;color:#b45309">' + esc(h.holiday_date) + '</span></div>';
             }).join('') : '<div class="empty">No upcoming holidays scheduled.</div>';
+          }).catch(function () { });
+        }
+
+        if (['admin', 'doctor', 'nurse', 'receptionist', 'billing'].indexOf(role) !== -1) {
+          var canAdmit = ['admin', 'doctor', 'nurse', 'receptionist'].indexOf(role) !== -1;
+          var canMaint = ['admin', 'nurse'].indexOf(role) !== -1;
+          var canDischarge = ['admin', 'doctor'].indexOf(role) !== -1;
+          document.getElementById('ipd-admit-form').classList.toggle('hidden', !canAdmit);
+          document.getElementById('ipd-doc').classList.toggle('hidden', role === 'doctor');
+
+          fetch('/api/ipd/beds').then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+            if (!d) return;
+            var s = d.summary || {};
+            document.getElementById('ipd-total').textContent = s.total || 0;
+            document.getElementById('ipd-avail').textContent = s.available || 0;
+            document.getElementById('ipd-occ').textContent = s.occupied || 0;
+            document.getElementById('ipd-maint').textContent = s.maintenance || 0;
+            var beds = d.beds || [];
+            var availOpts = beds.filter(function (b) { return b.status === 'AVAILABLE'; }).map(function (b) {
+              return '<option value="' + esc(b.id) + '">' + esc(b.bed_code) + ' — ' + esc(b.ward_name) + ' (&#8377;' + esc(b.daily_rate_inr) + '/day)</option>';
+            }).join('');
+            document.getElementById('ipd-bed-id').innerHTML = availOpts || '<option value="">No available beds</option>';
+            document.getElementById('ipd-beds-grid').innerHTML = beds.length ? beds.map(function (b) {
+              var st = String(b.status || 'AVAILABLE');
+              var bCls = st === 'AVAILABLE' ? 'b-green' : (st === 'OCCUPIED' ? 'b-amber' : 'b-red');
+              var occHtml = st === 'OCCUPIED'
+                ? '<div style="font-size:12px;color:#0f172a"><strong>' + esc(b.patient_name || 'Occupied') + '</strong></div><div style="font-size:11px;color:#64748b">' + esc(b.doctor_name || '') + (b.admission_number ? ' · ' + esc(b.admission_number) : '') + '</div>'
+                : '<div style="font-size:12px;color:#64748b">&#8377;' + esc(b.daily_rate_inr) + ' / day</div>';
+              var maintBtn = (canMaint && st !== 'OCCUPIED')
+                ? '<button type="button" class="btn-out ipd-maint-btn" data-id="' + esc(b.id) + '" data-next="' + (st === 'AVAILABLE' ? 'MAINTENANCE' : 'AVAILABLE') + '">' + (st === 'AVAILABLE' ? 'Set Maintenance' : 'Mark Available') + '</button>'
+                : '';
+              return '<div class="med-card' + (st === 'OCCUPIED' ? ' low' : '') + '"><div style="display:flex;justify-content:space-between;align-items:center"><strong>' + esc(b.bed_code) + '</strong><span class="badge ' + bCls + '">' + esc(st) + '</span></div><div style="font-size:11.5px;color:#475569">' + esc(b.ward_name) + '</div>' + occHtml + maintBtn + '</div>';
+            }).join('') : '<div class="empty">No IPD beds configured.</div>';
+
+            document.querySelectorAll('.ipd-maint-btn').forEach(function (btn) {
+              btn.addEventListener('click', function () {
+                fetch('/api/ipd/beds/' + encodeURIComponent(btn.getAttribute('data-id')), {
+                  method: 'PATCH', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+                  body: JSON.stringify({ status: btn.getAttribute('data-next') })
+                }).then(function (r) { return r.json().then(function (x) { return { ok: r.ok, d: x }; }); }).then(function (res) {
+                  if (res.ok) { toast('Bed status updated!'); loadRoleData(); } else toast(res.d.error || 'Update failed', 'red');
+                });
+              });
+            });
+          }).catch(function () { });
+
+          fetch('/api/ipd/admissions').then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+            var adms = (d && d.admissions) || [];
+            document.getElementById('ipd-admissions-list').innerHTML = adms.length ? adms.slice(0, 25).map(function (a) {
+              var st = String(a.status || 'ADMITTED');
+              var bCls = st === 'ADMITTED' ? 'b-amber' : 'b-green';
+              var dBtn = (canDischarge && st === 'ADMITTED')
+                ? '<button type="button" class="btn-teal ipd-disch-btn" data-id="' + esc(a.id) + '" data-no="' + esc(a.admission_number) + '" data-bed="' + esc(a.bed_code) + '">Discharge &amp; Bill</button>'
+                : '';
+              return '<div class="row-card"><div><strong>' + esc(a.admission_number) + '</strong> · Bed <strong>' + esc(a.bed_code) + '</strong> (' + esc(a.ward_name) + ') · ' + esc(a.patient_name) + '<div style="font-size:11.5px;color:#64748b">' + esc(a.doctor_name || a.doctor_username) + (a.diagnosis ? ' · ' + esc(a.diagnosis) : '') + ' · &#8377;' + esc(a.bed_charges_inr || a.daily_rate_inr) + ' (' + esc(a.total_days || 1) + 'd)</div></div><div style="display:flex;align-items:center;gap:8px"><span class="badge ' + bCls + '">' + esc(st) + '</span>' + dBtn + '</div></div>';
+            }).join('') : '<div class="empty">No IPD admissions recorded yet.</div>';
+
+            document.querySelectorAll('.ipd-disch-btn').forEach(function (btn) {
+              btn.addEventListener('click', function () {
+                var id = btn.getAttribute('data-id');
+                var no = btn.getAttribute('data-no');
+                var bed = btn.getAttribute('data-bed');
+                askConfirm('Discharge ' + no + ' (Bed ' + bed + ')?', 'This calculates daily IPD bed charges and releases the bed back to AVAILABLE.', function () {
+                  fetch('/api/ipd/admissions/' + encodeURIComponent(id) + '/discharge', {
+                    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+                    body: JSON.stringify({ discharge_notes: 'Discharged stably from ward' })
+                  }).then(function (r) { return r.json().then(function (x) { return { ok: r.ok, d: x }; }); }).then(function (res) {
+                    if (res.ok && res.d.admission) {
+                      toast('Discharged ' + no + ' · Bed Bill \u20B9' + res.d.admission.bed_charges_inr);
+                      loadRoleData();
+                    } else toast(res.d.error || 'Discharge failed', 'red');
+                  });
+                });
+              });
+            });
           }).catch(function () { });
         }
       }
@@ -1954,6 +2100,27 @@
         }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (res) {
           if (res.ok) { document.getElementById('lab-order-form').reset(); toast('Lab test ordered!'); loadRoleData(); }
           else toast(res.d.error || 'Lab order failed', 'red');
+        });
+      });
+
+      document.getElementById('ipd-admit-form').addEventListener('submit', function (e) {
+        e.preventDefault();
+        var docVal = currentUser && currentUser.role === 'doctor' ? currentUser.username : document.getElementById('ipd-doc').value;
+        fetch('/api/ipd/admissions', {
+          method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+          body: JSON.stringify({
+            bed_id: Number(document.getElementById('ipd-bed-id').value),
+            patient_name: document.getElementById('ipd-p-name').value.trim(),
+            patient_mobile: document.getElementById('ipd-p-mobile').value.trim(),
+            doctor_username: docVal,
+            diagnosis: document.getElementById('ipd-diag').value.trim()
+          })
+        }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (res) {
+          if (res.ok && res.d.admission) {
+            document.getElementById('ipd-admit-form').reset();
+            toast('Admitted ' + res.d.admission.admission_number + ' to ' + res.d.admission.bed_code + '!');
+            loadRoleData();
+          } else toast(res.d.error || 'Admission failed', 'red');
         });
       });
 

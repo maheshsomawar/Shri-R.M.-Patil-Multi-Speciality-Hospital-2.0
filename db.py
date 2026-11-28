@@ -326,6 +326,7 @@ class HospitalDB:
         appointment_date: Optional[str] = None,
         patient_code: Optional[str] = None,
         slot_time: str = "",
+        whatsapp_opt_in: bool = False,
     ) -> Dict[str, Any]:
         appt_date = appointment_date or ist_today()
         if appt_date < ist_today():
@@ -334,6 +335,7 @@ class HospitalDB:
         ref_code = f"RMP-{secrets.token_hex(3).upper()}"
         qr_token = f"QR-{secrets.token_hex(12).upper()}"
         now = int(time.time())
+        wa_flag = 1 if whatsapp_opt_in else 0
 
         # Serialize booking transaction so two patients can NEVER double-book the same slot
         with self._booking_lock:
@@ -366,8 +368,8 @@ class HospitalDB:
                         """
                         INSERT INTO appointments
                         (appointment_number, reference_code, appointment_date, slot_time, first_name, last_name,
-                         mobile, department, doctor_username, message, status, created_at, patient_code, qr_token)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmed', ?, ?, ?)
+                         mobile, department, doctor_username, message, status, created_at, patient_code, qr_token, whatsapp_opt_in)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmed', ?, ?, ?, ?)
                         """,
                         (
                             appointment_number,
@@ -383,6 +385,7 @@ class HospitalDB:
                             now,
                             patient_code,
                             qr_token,
+                            wa_flag,
                         ),
                     )
                 except sqlite3.IntegrityError:
@@ -403,6 +406,7 @@ class HospitalDB:
                     "status": "confirmed",
                     "patient_code": patient_code,
                     "qr_token": qr_token,
+                    "whatsapp_opt_in": bool(wa_flag),
                     "created_at": now,
                 }
 
@@ -601,7 +605,9 @@ class HospitalDB:
         body: str,
         delivery_status: str,
         sent_by: str,
+        channel: str = "sms",
     ) -> Dict[str, Any]:
+        ch = channel if channel in ("sms", "whatsapp") else "sms"
         now = int(time.time())
         with self._connect() as conn:
             cur = conn.execute(
@@ -609,13 +615,14 @@ class HospitalDB:
                 INSERT INTO notifications
                 (appointment_id, appointment_number, doctor_username, recipient_mobile,
                  channel, notification_type, body, delivery_status, sent_by, created_at)
-                VALUES (?, ?, ?, ?, 'sms', ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     appointment_id,
                     appointment_number,
                     doctor_username,
                     recipient_mobile,
+                    ch,
                     notification_type,
                     body,
                     delivery_status,
@@ -629,7 +636,7 @@ class HospitalDB:
                 "appointment_number": appointment_number,
                 "doctor_username": doctor_username,
                 "recipient_mobile": recipient_mobile,
-                "channel": "sms",
+                "channel": ch,
                 "notification_type": notification_type,
                 "body": body,
                 "delivery_status": delivery_status,
@@ -1873,6 +1880,212 @@ class HospitalDB:
                 (val, username),
             )
             return cur.rowcount > 0
+
+    def list_ipd_beds(self, doctor_scope: Optional[str] = None) -> Dict[str, Any]:
+        """Return IPD beds with ward occupancy summary (cross-doctor patient PII masked when doctor-scoped)."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT b.id, b.bed_code, b.ward_name, b.bed_number, b.daily_rate_inr, b.status,
+                       a.id AS admission_id, a.admission_number, a.patient_name, a.patient_mobile,
+                       a.doctor_username, a.diagnosis, a.admitted_at,
+                       COALESCE(d.full_name, a.doctor_username) AS doctor_name
+                FROM ipd_beds b
+                LEFT JOIN ipd_admissions a ON a.bed_id = b.id AND a.status = 'ADMITTED'
+                LEFT JOIN doctors d ON d.username = a.doctor_username
+                WHERE b.active = 1
+                ORDER BY b.id ASC
+                """
+            ).fetchall()
+            beds: List[Dict[str, Any]] = []
+            counts = {"total": 0, "available": 0, "occupied": 0, "maintenance": 0}
+            for raw in rows:
+                item = dict(raw)
+                counts["total"] += 1
+                st = str(item["status"]).lower()
+                if st in counts:
+                    counts[st] += 1
+                if doctor_scope and item.get("admission_id") and item.get("doctor_username") != doctor_scope:
+                    item["patient_name"] = "Occupied (Other Dept)"
+                    item["patient_mobile"] = ""
+                    item["diagnosis"] = ""
+                    item["admission_number"] = ""
+                    item["admission_id"] = None
+                beds.append(item)
+            return {"beds": beds, "summary": counts}
+
+    def set_ipd_bed_status(self, bed_id: int, new_status: str) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+        """Toggle an unoccupied IPD bed between AVAILABLE and MAINTENANCE."""
+        if new_status not in ("AVAILABLE", "MAINTENANCE"):
+            return None, "invalid_status"
+        with self._booking_lock:
+            with self._connect() as conn:
+                bed = conn.execute(
+                    "SELECT id, bed_code, ward_name, bed_number, daily_rate_inr, status FROM ipd_beds WHERE id = ? AND active = 1",
+                    (bed_id,),
+                ).fetchone()
+                if not bed:
+                    return None, "not_found"
+                if bed["status"] == "OCCUPIED":
+                    return None, "occupied"
+                conn.execute("UPDATE ipd_beds SET status = ? WHERE id = ?", (new_status, bed_id))
+                out = dict(bed)
+                out["status"] = new_status
+                return out, None
+
+    def admit_ipd_patient(
+        self,
+        bed_id: int,
+        patient_name: str,
+        patient_mobile: str,
+        doctor_username: str,
+        diagnosis: str,
+        admitted_by: str,
+        patient_code: str = "",
+    ) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+        """Atomically admit an IPD patient onto an AVAILABLE bed (blocks concurrent race with 409)."""
+        today_compact = ist_today().replace("-", "")
+        now = int(time.time())
+        with self._booking_lock:
+            with self._connect() as conn:
+                doc = conn.execute(
+                    "SELECT username, full_name FROM doctors WHERE username = ? AND active = 1",
+                    (doctor_username,),
+                ).fetchone()
+                if not doc:
+                    return None, "invalid_doctor"
+                bed = conn.execute(
+                    "SELECT id, bed_code, ward_name, bed_number, daily_rate_inr, status FROM ipd_beds WHERE id = ? AND active = 1",
+                    (bed_id,),
+                ).fetchone()
+                if not bed:
+                    return None, "bed_not_found"
+                if bed["status"] != "AVAILABLE":
+                    return None, "bed_unavailable"
+                cnt = conn.execute(
+                    "SELECT COUNT(*) AS cnt FROM ipd_admissions WHERE admission_number LIKE ?",
+                    (f"IPD-{today_compact}-%",),
+                ).fetchone()
+                seq = (int(cnt["cnt"]) if cnt else 0) + 1
+                adm_no = f"IPD-{today_compact}-{seq:03d}"
+                conn.execute("UPDATE ipd_beds SET status = 'OCCUPIED' WHERE id = ?", (bed_id,))
+                cur = conn.execute(
+                    """
+                    INSERT INTO ipd_admissions
+                    (admission_number, bed_id, bed_code, patient_name, patient_mobile, patient_code,
+                     doctor_username, diagnosis, daily_rate_inr, admitted_at, total_days, bed_charges_inr, status, admitted_by)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 'ADMITTED', ?)
+                    """,
+                    (
+                        adm_no,
+                        bed_id,
+                        bed["bed_code"],
+                        patient_name,
+                        patient_mobile,
+                        patient_code,
+                        doctor_username,
+                        diagnosis,
+                        int(bed["daily_rate_inr"]),
+                        now,
+                        int(bed["daily_rate_inr"]),
+                        admitted_by,
+                    ),
+                )
+                return {
+                    "id": cur.lastrowid,
+                    "admission_number": adm_no,
+                    "bed_id": bed_id,
+                    "bed_code": bed["bed_code"],
+                    "ward_name": bed["ward_name"],
+                    "patient_name": patient_name,
+                    "patient_mobile": patient_mobile,
+                    "doctor_username": doctor_username,
+                    "doctor_name": doc["full_name"],
+                    "diagnosis": diagnosis,
+                    "daily_rate_inr": int(bed["daily_rate_inr"]),
+                    "admitted_at": now,
+                    "status": "ADMITTED",
+                    "admitted_by": admitted_by,
+                }, None
+
+    def list_ipd_admissions(
+        self, doctor_username: Optional[str] = None, limit: int = 100
+    ) -> List[Dict[str, Any]]:
+        """List IPD admissions (strictly filtered to own patients when doctor-scoped)."""
+        with self._connect() as conn:
+            if doctor_username:
+                rows = conn.execute(
+                    """
+                    SELECT a.*, b.ward_name, COALESCE(d.full_name, a.doctor_username) AS doctor_name
+                    FROM ipd_admissions a
+                    JOIN ipd_beds b ON b.id = a.bed_id
+                    LEFT JOIN doctors d ON d.username = a.doctor_username
+                    WHERE a.doctor_username = ?
+                    ORDER BY a.id DESC
+                    LIMIT ?
+                    """,
+                    (doctor_username, limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT a.*, b.ward_name, COALESCE(d.full_name, a.doctor_username) AS doctor_name
+                    FROM ipd_admissions a
+                    JOIN ipd_beds b ON b.id = a.bed_id
+                    LEFT JOIN doctors d ON d.username = a.doctor_username
+                    ORDER BY a.id DESC
+                    LIMIT ?
+                    """,
+                    (limit,),
+                ).fetchall()
+            return [dict(r) for r in rows]
+
+    def discharge_ipd_patient(
+        self,
+        admission_id: int,
+        discharged_by: str,
+        doctor_scope: Optional[str] = None,
+        discharge_notes: str = "",
+    ) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+        """Atomically discharge an IPD patient, compute bed charges, and release the bed."""
+        now = int(time.time())
+        with self._booking_lock:
+            with self._connect() as conn:
+                adm = conn.execute(
+                    "SELECT * FROM ipd_admissions WHERE id = ?",
+                    (admission_id,),
+                ).fetchone()
+                if not adm:
+                    return None, "not_found"
+                if doctor_scope and adm["doctor_username"] != doctor_scope:
+                    return None, "forbidden"
+                if adm["status"] != "ADMITTED":
+                    return None, "already_discharged"
+                elapsed = max(0, now - int(adm["admitted_at"]))
+                days = max(1, (elapsed + 86399) // 86400)
+                charges = days * int(adm["daily_rate_inr"])
+                conn.execute(
+                    """
+                    UPDATE ipd_admissions
+                    SET status = 'DISCHARGED', discharged_at = ?, total_days = ?, bed_charges_inr = ?,
+                        discharged_by = ?, discharge_notes = ?
+                    WHERE id = ?
+                    """,
+                    (now, days, charges, discharged_by, discharge_notes, admission_id),
+                )
+                conn.execute("UPDATE ipd_beds SET status = 'AVAILABLE' WHERE id = ?", (adm["bed_id"],))
+                out = dict(adm)
+                out.update(
+                    {
+                        "status": "DISCHARGED",
+                        "discharged_at": now,
+                        "total_days": days,
+                        "bed_charges_inr": charges,
+                        "discharged_by": discharged_by,
+                        "discharge_notes": discharge_notes,
+                    }
+                )
+                return out, None
 
 
 if __name__ == "__main__":

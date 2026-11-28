@@ -556,6 +556,77 @@ def _m010_staff_account_active_flag(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE users ADD COLUMN active INTEGER NOT NULL DEFAULT 1")
 
 
+def _m011_ipd_and_whatsapp(conn: sqlite3.Connection) -> None:
+    a_cols = {row[1] for row in conn.execute("PRAGMA table_info(appointments)").fetchall()}
+    if "whatsapp_opt_in" not in a_cols:
+        conn.execute("ALTER TABLE appointments ADD COLUMN whatsapp_opt_in INTEGER NOT NULL DEFAULT 0")
+
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS ipd_beds (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            bed_code TEXT UNIQUE NOT NULL,
+            ward_name TEXT NOT NULL,
+            bed_number TEXT NOT NULL,
+            daily_rate_inr INTEGER NOT NULL CHECK(daily_rate_inr >= 0),
+            status TEXT NOT NULL DEFAULT 'AVAILABLE'
+                CHECK(status IN ('AVAILABLE', 'OCCUPIED', 'MAINTENANCE')),
+            active INTEGER NOT NULL DEFAULT 1
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_ipd_beds_status ON ipd_beds(status);
+
+        CREATE TABLE IF NOT EXISTS ipd_admissions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            admission_number TEXT UNIQUE NOT NULL,
+            bed_id INTEGER NOT NULL,
+            bed_code TEXT NOT NULL,
+            patient_name TEXT NOT NULL,
+            patient_mobile TEXT NOT NULL DEFAULT '',
+            patient_code TEXT NOT NULL DEFAULT '',
+            doctor_username TEXT NOT NULL,
+            diagnosis TEXT NOT NULL DEFAULT '',
+            daily_rate_inr INTEGER NOT NULL CHECK(daily_rate_inr >= 0),
+            admitted_at INTEGER NOT NULL,
+            discharged_at INTEGER,
+            total_days INTEGER NOT NULL DEFAULT 1,
+            bed_charges_inr INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'ADMITTED'
+                CHECK(status IN ('ADMITTED', 'DISCHARGED')),
+            admitted_by TEXT NOT NULL,
+            discharged_by TEXT NOT NULL DEFAULT '',
+            discharge_notes TEXT NOT NULL DEFAULT '',
+            FOREIGN KEY (bed_id) REFERENCES ipd_beds(id)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_ipd_adm_status_doc
+            ON ipd_admissions(status, doctor_username);
+        CREATE INDEX IF NOT EXISTS idx_ipd_adm_bed
+            ON ipd_admissions(bed_id, status);
+        """
+    )
+    beds = [
+        ("GEN-101", "General Ward", "101", 800),
+        ("GEN-102", "General Ward", "102", 800),
+        ("GEN-103", "General Ward", "103", 800),
+        ("GEN-104", "General Ward", "104", 800),
+        ("DEL-201", "Maternity Ward", "201", 1200),
+        ("DEL-202", "Maternity Ward", "202", 1200),
+        ("ICU-301", "ICU & Trauma", "301", 3000),
+        ("ICU-302", "ICU & Trauma", "302", 3000),
+        ("PRIV-401", "Private Deluxe", "401", 2000),
+        ("PRIV-402", "Private Deluxe", "402", 2000),
+    ]
+    for bed_code, ward_name, bed_no, rate in beds:
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO ipd_beds (bed_code, ward_name, bed_number, daily_rate_inr, status, active)
+            VALUES (?, ?, ?, ?, 'AVAILABLE', 1)
+            """,
+            (bed_code, ward_name, bed_no, rate),
+        )
+
+
 MIGRATIONS: List[Tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("001_initial_schema", _m001_initial_schema),
     ("002_departments_and_doctors", _m002_departments_and_doctors),
@@ -567,6 +638,7 @@ MIGRATIONS: List[Tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("008_indexes_and_background_jobs", _m008_indexes_and_background_jobs),
     ("009_recovery_nurse_pharmacy_lab_catalog", _m009_recovery_nurse_pharmacy_lab_catalog),
     ("010_staff_account_active_flag", _m010_staff_account_active_flag),
+    ("011_ipd_and_whatsapp", _m011_ipd_and_whatsapp),
 ]
 
 

@@ -1606,6 +1606,191 @@ def run_audit() -> Dict[str, Any]:
                 f"caddy_patient={'/patient*' in caddy_txt}, trust_proxy={'TRUST_PROXY=true' in prod_env_txt}, guide={guide_exists}",
             )
 
+            # 62. WhatsApp Patient Notification Channel (Booking Opt-In, Dual Dispatch, Cross-Doctor 403 & Secret Safety)
+            srv.config.whatsapp_api_token = "SECRET_WA_TOKEN_NEVER_EXPOSED"
+            srv.config.whatsapp_phone_number_id = "1234567890"
+            srv.rate_limiter._buckets.clear()
+            st_wa_bk, _, b_wa_bk = http_req(
+                port,
+                "POST",
+                "/api/appointments",
+                body={
+                    "first_name": "Pratiksha",
+                    "last_name": "More",
+                    "mobile": "9822887766",
+                    "department": "Orthopaedics — Dr. Rohan Patil",
+                    "appointment_date": work1,
+                    "slot_time": "16:30",
+                    "payment_method": "online_razorpay",
+                    "whatsapp_opt_in": True,
+                },
+            )
+            wa_bk_json = json.loads(b_wa_bk) if st_wa_bk == 201 else {}
+            wa_appt_id = wa_bk_json.get("appointment", {}).get("id")
+            st_wa_hlth, _, b_wa_hlth = http_req(port, "GET", "/api/health")
+            st_wa_bad_ch, _, _ = http_req(
+                port,
+                "POST",
+                f"/api/staff/appointments/{wa_appt_id}/notify",
+                body={"message": "Bad channel check", "channel": "telegram"},
+                headers={"Cookie": rohan_cookie, "X-CSRF-Token": rohan_csrf},
+            )
+            st_wa_both, _, b_wa_both = http_req(
+                port,
+                "POST",
+                f"/api/staff/appointments/{wa_appt_id}/notify",
+                body={"message": "Your OPD token is ready on WhatsApp & SMS", "channel": "both"},
+                headers={"Cookie": rohan_cookie, "X-CSRF-Token": rohan_csrf},
+            )
+            st_wa_cross, _, _ = http_req(
+                port,
+                "POST",
+                f"/api/staff/appointments/{appt1['id']}/notify",
+                body={"message": "Cross-doctor WhatsApp attempt", "channel": "whatsapp"},
+                headers={"Cookie": rohan_cookie, "X-CSRF-Token": rohan_csrf},
+            )
+            wa_both_items = json.loads(b_wa_both).get("notifications", []) if st_wa_both == 201 else []
+            wa_secret_hidden = "SECRET_WA_TOKEN_NEVER_EXPOSED" not in b_wa_hlth and "SECRET_WA_TOKEN_NEVER_EXPOSED" not in b_pub_home
+            srv.config.whatsapp_api_token = ""
+            srv.config.whatsapp_phone_number_id = ""
+            srv.rate_limiter._buckets.clear()
+            record(
+                "WhatsApp Patient Notifications (Opt-In, SMS+WA Dual Dispatch & Secret Guard)",
+                st_wa_bk == 201
+                and wa_bk_json.get("appointment", {}).get("whatsapp_opt_in") is True
+                and wa_bk_json.get("confirmation_whatsapp", {}).get("channel") == "whatsapp"
+                and st_wa_hlth == 200
+                and json.loads(b_wa_hlth).get("whatsapp_configured") is True
+                and wa_secret_hidden
+                and st_wa_bad_ch == 400
+                and st_wa_both == 201
+                and [n.get("channel") for n in wa_both_items] == ["sms", "whatsapp"]
+                and st_wa_cross == 403,
+                f"optin_bk={st_wa_bk}, dual_notify={st_wa_both}, cross_doc={st_wa_cross}, secret_hidden={wa_secret_hidden}",
+            )
+
+            # 63. IPD Ward & Bed Management Strict RBAC & Doctor Scoping
+            snehal_cookie, snehal_csrf = login("dr_snehal", cfg.staff_passwords["dr_snehal"])
+            st_ipd_pat, _, _ = http_req(port, "GET", "/api/ipd/beds", headers={"Cookie": p1_cookie})
+            st_ipd_lab, _, _ = http_req(port, "GET", "/api/ipd/beds", headers={"Cookie": lab_cookie})
+            st_ipd_phm, _, _ = http_req(port, "GET", "/api/ipd/admissions", headers={"Cookie": pharm_cookie})
+            st_ipd_doc_list, _, b_ipd_beds = http_req(port, "GET", "/api/ipd/beds", headers={"Cookie": rohan_cookie})
+            beds_list = json.loads(b_ipd_beds).get("beds", [])
+            bed1_id = beds_list[0]["id"] if beds_list else 1
+            bed2_id = beds_list[1]["id"] if len(beds_list) > 1 else 2
+            st_ipd_bill_adm, _, _ = http_req(
+                port,
+                "POST",
+                "/api/ipd/admissions",
+                body={"bed_id": bed1_id, "patient_name": "Blocked Billing", "doctor_username": "dr_rohan"},
+                headers={"Cookie": billing_cookie, "X-CSRF-Token": billing_csrf},
+            )
+            st_ipd_adm_ok, _, b_ipd_adm = http_req(
+                port,
+                "POST",
+                "/api/ipd/admissions",
+                body={"bed_id": bed1_id, "patient_name": "Suresh Kale", "patient_mobile": "9811002233", "doctor_username": "dr_rohan", "diagnosis": "Femur Fracture"},
+                headers={"Cookie": rohan_cookie, "X-CSRF-Token": rohan_csrf},
+            )
+            adm1 = json.loads(b_ipd_adm).get("admission", {}) if st_ipd_adm_ok == 201 else {}
+            adm1_id = adm1.get("id")
+            # Cross-doctor IPD isolation: Dr. Snehal cannot see Dr. Rohan's admission in list or discharge it (403)
+            st_sn_adms, _, b_sn_adms = http_req(port, "GET", "/api/ipd/admissions", headers={"Cookie": snehal_cookie})
+            st_sn_disch, _, _ = http_req(
+                port,
+                "POST",
+                f"/api/ipd/admissions/{adm1_id}/discharge",
+                body={"discharge_notes": "Cross doctor discharge"},
+                headers={"Cookie": snehal_cookie, "X-CSRF-Token": snehal_csrf},
+            )
+            st_nrs_disch, _, _ = http_req(
+                port,
+                "POST",
+                f"/api/ipd/admissions/{adm1_id}/discharge",
+                body={"discharge_notes": "Nurse clinical discharge blocked"},
+                headers={"Cookie": nurse_cookie, "X-CSRF-Token": nurse_csrf},
+            )
+            record(
+                "IPD Ward & Bed RBAC + Cross-Doctor Admission Isolation",
+                st_ipd_pat == 403
+                and st_ipd_lab == 403
+                and st_ipd_phm == 403
+                and st_ipd_doc_list == 200
+                and len(beds_list) >= 10
+                and st_ipd_bill_adm == 403
+                and st_ipd_adm_ok == 201
+                and st_sn_adms == 200
+                and all(a.get("doctor_username") == "dr_snehal" for a in json.loads(b_sn_adms).get("admissions", []))
+                and st_sn_disch == 403
+                and st_nrs_disch == 403,
+                f"pat/lab/phm={st_ipd_pat}/{st_ipd_lab}/{st_ipd_phm}, bill_admit={st_ipd_bill_adm}, cross_doc_discharge={st_sn_disch}, nurse_discharge={st_nrs_disch}",
+            )
+
+            # 64. IPD Atomic Bed Lock Race Protection, Maintenance Guard & Discharge Billing Release
+            st_maint_occ, _, _ = http_req(
+                port,
+                "PATCH",
+                f"/api/ipd/beds/{bed1_id}",
+                body={"status": "MAINTENANCE"},
+                headers={"Cookie": nurse_cookie, "X-CSRF-Token": nurse_csrf},
+            )
+            def _ipd_race(idx: int) -> int:
+                code, _, _ = http_req(
+                    port,
+                    "POST",
+                    "/api/ipd/admissions",
+                    body={"bed_id": bed2_id, "patient_name": f"IpdRace{idx}", "doctor_username": "dr_snehal", "diagnosis": "Observation"},
+                    headers={"Cookie": reception_cookie, "X-CSRF-Token": reception_csrf},
+                )
+                return code
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=10) as ipd_pool:
+                ipd_race_codes = list(ipd_pool.map(_ipd_race, range(10)))
+            st_disch_ok, _, b_disch_ok = http_req(
+                port,
+                "POST",
+                f"/api/ipd/admissions/{adm1_id}/discharge",
+                body={"discharge_notes": "Recovered well"},
+                headers={"Cookie": rohan_cookie, "X-CSRF-Token": rohan_csrf},
+            )
+            st_disch_dup, _, _ = http_req(
+                port,
+                "POST",
+                f"/api/ipd/admissions/{adm1_id}/discharge",
+                body={},
+                headers={"Cookie": admin_cookie, "X-CSRF-Token": admin_csrf},
+            )
+            _, _, b_beds_after = http_req(port, "GET", "/api/ipd/beds", headers={"Cookie": admin_cookie})
+            bed1_after = next((b for b in json.loads(b_beds_after).get("beds", []) if b["id"] == bed1_id), {})
+            disch_obj = json.loads(b_disch_ok).get("admission", {}) if st_disch_ok == 200 else {}
+            record(
+                "IPD Atomic Bed Lock, Maintenance Conflict Guard & Discharge Billing",
+                st_maint_occ == 409
+                and ipd_race_codes.count(201) == 1
+                and ipd_race_codes.count(409) == 9
+                and st_disch_ok == 200
+                and disch_obj.get("status") == "DISCHARGED"
+                and int(disch_obj.get("bed_charges_inr", 0)) >= 800
+                and bed1_after.get("status") == "AVAILABLE"
+                and st_disch_dup == 409,
+                f"maint_on_occupied={st_maint_occ}, race_201={ipd_race_codes.count(201)}/409={ipd_race_codes.count(409)}, discharge={st_disch_ok} (INR {disch_obj.get('bed_charges_inr')}), dup_discharge={st_disch_dup}",
+            )
+
+            # 65. Bilingual EN / Marathi Homepage Toggle & WhatsApp Opt-In Integrity
+            bilingual_ok = (
+                'id="lang-toggle-btn"' in b_pub_home
+                and 'id="book-whatsapp"' in b_pub_home
+                and "applyLanguage" in site_js
+                and "MR_DICT" in site_js
+                and "whatsapp_opt_in" in site_js
+                and "cdn.tailwindcss.com" not in b_pub_home
+            )
+            record(
+                "Bilingual EN / Marathi Toggle & WhatsApp Booking Opt-In Integrity",
+                bilingual_ok,
+                f"lang_toggle={'lang-toggle-btn' in b_pub_home}, whatsapp_optin={'book-whatsapp' in b_pub_home}, js_mr_dict={'MR_DICT' in site_js}",
+            )
+
             # 13. Rate limiting enforcement
             codes = []
             retry_seen = False

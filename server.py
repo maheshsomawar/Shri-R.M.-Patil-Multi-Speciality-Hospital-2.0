@@ -276,6 +276,11 @@ class AppConfig:
         self.smtp_port = int(os.environ.get("SMTP_PORT", "587") or "587")
         self.smtp_user = os.environ.get("SMTP_USER", "").strip()
         self.smtp_password = os.environ.get("SMTP_PASSWORD", "").strip()
+        self.whatsapp_provider = os.environ.get("WHATSAPP_PROVIDER", "meta").strip().lower()
+        self.whatsapp_api_token = os.environ.get("WHATSAPP_API_TOKEN", "").strip()
+        self.whatsapp_phone_number_id = os.environ.get("WHATSAPP_PHONE_NUMBER_ID", "").strip()
+        self.whatsapp_template_name = os.environ.get("WHATSAPP_TEMPLATE_NAME", "appointment_confirmed_mr_en").strip()
+        self.whatsapp_template_lang = os.environ.get("WHATSAPP_TEMPLATE_LANG", "en").strip()
         self.razorpay_key_id = os.environ.get("RAZORPAY_KEY_ID", "rzp_test_replace_me")
         self.razorpay_key_secret = _safe_server_secret(os.environ.get("RAZORPAY_KEY_SECRET", ""), min_len=16)
         self.razorpay_webhook_secret = _safe_server_secret(os.environ.get("RAZORPAY_WEBHOOK_SECRET", ""), min_len=16)
@@ -586,6 +591,80 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
         except Exception:
             return "smtp_error"
 
+    def _has_real_whatsapp(self) -> bool:
+        tok = self.cfg.whatsapp_api_token
+        pid = self.cfg.whatsapp_phone_number_id
+        return bool(
+            tok
+            and "replace_with_" not in tok.lower()
+            and (self.cfg.whatsapp_provider != "meta" or (pid and "replace_with_" not in pid.lower()))
+        )
+
+    def _dispatch_whatsapp(self, mobile: str, text: str) -> str:
+        """Send WhatsApp patient alert server-side (Meta Cloud API or Interakt); falls back safely locally."""
+        if not self._has_real_whatsapp():
+            return "queued_local"
+        if self.cfg.whatsapp_provider == "interakt":
+            url = "https://api.interakt.ai/v1/public/message/"
+            body = {
+                "countryCode": "+91",
+                "phoneNumber": mobile,
+                "type": "Template",
+                "template": {
+                    "name": self.cfg.whatsapp_template_name,
+                    "languageCode": self.cfg.whatsapp_template_lang,
+                    "bodyValues": [text[:500]],
+                },
+            }
+            headers = {
+                "Authorization": f"Basic {self.cfg.whatsapp_api_token}",
+                "Content-Type": "application/json",
+            }
+        else:
+            url = f"https://graph.facebook.com/v20.0/{self.cfg.whatsapp_phone_number_id}/messages"
+            body = {
+                "messaging_product": "whatsapp",
+                "to": f"91{mobile}",
+                "type": "text",
+                "text": {"preview_url": False, "body": text[:1000]},
+            }
+            headers = {
+                "Authorization": f"Bearer {self.cfg.whatsapp_api_token}",
+                "Content-Type": "application/json",
+            }
+        req = urllib_request.Request(
+            url,
+            data=json.dumps(body).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
+        try:
+            with urllib_request.urlopen(req, timeout=4) as resp:
+                return "sent" if 200 <= resp.status < 300 else "gateway_error"
+        except (urllib_error.URLError, TimeoutError, ValueError):
+            return "gateway_error"
+
+    def _require_session(
+        self,
+        allowed_roles: Optional[Tuple[str, ...]] = None,
+        check_csrf: bool = False,
+        forbidden_msg: str = "Forbidden",
+    ) -> Optional[Dict[str, Any]]:
+        """Validate session cookie, optional CSRF token, and allowed RBAC roles cleanly."""
+        session = self._get_session()
+        if not session:
+            self._send_json(401, {"error": "Authentication required"})
+            return None
+        if check_csrf:
+            csrf_hdr = self.headers.get("X-CSRF-Token", "")
+            if not hmac.compare_digest(csrf_hdr, session.get("csrf", "")):
+                self._send_json(403, {"error": "Invalid CSRF token"})
+                return None
+        if allowed_roles and session.get("role") not in allowed_roles:
+            self._send_json(403, {"error": forbidden_msg})
+            return None
+        return session
+
     def _apply_security_headers(self, is_api: bool = False) -> None:
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
@@ -714,6 +793,7 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                     "debug": False,
                     "sms_gateway_configured": self._has_real_sms_key(),
                     "razorpay_configured": self._has_real_razorpay(),
+                    "whatsapp_configured": self._has_real_whatsapp(),
                 },
             )
             return
@@ -1048,6 +1128,29 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 return
             rows = self.db.list_invoices()
             self._send_json(200, {"invoices": rows, "count": len(rows)})
+            return
+
+        if path == "/api/ipd/beds":
+            session = self._require_session(
+                ("admin", "doctor", "nurse", "receptionist", "billing"),
+                forbidden_msg="Hospital staff access required for IPD wards",
+            )
+            if not session:
+                return
+            doc_scope = session["username"] if session.get("role") == "doctor" else None
+            self._send_json(200, self.db.list_ipd_beds(doctor_scope=doc_scope))
+            return
+
+        if path == "/api/ipd/admissions":
+            session = self._require_session(
+                ("admin", "doctor", "nurse", "receptionist", "billing"),
+                forbidden_msg="Hospital staff access required for IPD admissions",
+            )
+            if not session:
+                return
+            doc_scope = session["username"] if session.get("role") == "doctor" else None
+            rows = self.db.list_ipd_admissions(doctor_username=doc_scope)
+            self._send_json(200, {"admissions": rows, "count": len(rows)})
             return
 
         if path == "/api/staff/holidays":
@@ -1554,6 +1657,7 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 if prof:
                     linked_patient_code = prof["patient_code"]
             raw_slot = str(body.get("slot_time", "")).strip()
+            whatsapp_opt_in = bool(body.get("whatsapp_opt_in", False))
             if raw_slot and not TIME_RE.match(raw_slot):
                 self._send_json(400, {"error": "Invalid time slot format (expected HH:MM)."})
                 return
@@ -1568,6 +1672,7 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                     appointment_date=valid_date,
                     patient_code=linked_patient_code,
                     slot_time=raw_slot,
+                    whatsapp_opt_in=whatsapp_opt_in,
                 )
             except SlotConflictError as exc:
                 self._send_json(409, {"error": str(exc)})
@@ -1610,7 +1715,22 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 body=sms_text,
                 delivery_status=delivery_status,
                 sent_by="system",
+                channel="sms",
             )
+            wa_record = None
+            if whatsapp_opt_in:
+                wa_status = self._dispatch_whatsapp(raw_mobile, sms_text)
+                wa_record = self.db.create_notification(
+                    appointment_id=int(record["id"]),
+                    appointment_number=record["appointment_number"],
+                    doctor_username=doctor_username,
+                    recipient_mobile=raw_mobile,
+                    notification_type="booking_whatsapp",
+                    body=sms_text,
+                    delivery_status=wa_status,
+                    sent_by="system",
+                    channel="whatsapp",
+                )
             self.db.log_audit(
                 "public",
                 f"BOOK_APPOINTMENT:{record['appointment_number']}",
@@ -1628,6 +1748,7 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                     "department": record["department"],
                     "status": record["status"],
                     "qr_token": record["qr_token"],
+                    "whatsapp_opt_in": record.get("whatsapp_opt_in", False),
                     "message": record["message"],
                 },
                 "payment": payment_rec,
@@ -1637,6 +1758,12 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                     "text": sms_record["body"],
                 },
             }
+            if wa_record:
+                booking_response["confirmation_whatsapp"] = {
+                    "to": raw_mobile,
+                    "channel": "whatsapp",
+                    "status": wa_record["delivery_status"],
+                }
             if idem_cache_key:
                 self.server.idempotency_cache.set(idem_cache_key, booking_response)  # type: ignore[attr-defined]
             self._send_json(201, booking_response)
@@ -2419,6 +2546,99 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
             self._send_json(201, {"message": "New lab test added to catalog", "item": added})
             return
 
+        # IPD Ward Patient Admission (Doctor, Receptionist, Nurse, Admin + CSRF; atomic bed lock)
+        if path == "/api/ipd/admissions":
+            session = self._require_session(
+                ("admin", "doctor", "nurse", "receptionist"),
+                check_csrf=True,
+                forbidden_msg="Only doctors, nurses, receptionists, or admins can admit IPD patients",
+            )
+            if not session:
+                return
+            body, err = self._read_json_body()
+            if err or body is None:
+                self._send_json(400, {"error": err or "Bad request"})
+                return
+            try:
+                bed_id = int(body.get("bed_id", 0))
+            except (ValueError, TypeError):
+                bed_id = 0
+            p_name = sanitize_text(str(body.get("patient_name", "")), 80)
+            p_mob = normalize_indian_mobile(str(body.get("patient_mobile", "")))
+            if p_mob and not MOBILE_RE.match(p_mob):
+                self._send_json(400, {"error": "Invalid 10-digit patient mobile number."})
+                return
+            diag = sanitize_text(str(body.get("diagnosis", "")), 300)
+            p_code = sanitize_text(str(body.get("patient_code", "")), 32)
+            doc_user = session["username"] if session.get("role") == "doctor" else str(body.get("doctor_username", "")).strip().lower()
+            if bed_id <= 0 or not p_name or not doc_user:
+                self._send_json(400, {"error": "bed_id, patient_name, and doctor_username are required."})
+                return
+            rec, adm_err = self.db.admit_ipd_patient(
+                bed_id=bed_id,
+                patient_name=p_name,
+                patient_mobile=p_mob,
+                doctor_username=doc_user,
+                diagnosis=diag,
+                admitted_by=session["username"],
+                patient_code=p_code,
+            )
+            if adm_err == "invalid_doctor":
+                self._send_json(400, {"error": "Assigned doctor account not found or inactive."})
+                return
+            if adm_err == "bed_not_found":
+                self._send_json(404, {"error": "IPD bed not found."})
+                return
+            if adm_err == "bed_unavailable":
+                self._send_json(409, {"error": "Selected bed is currently occupied or under maintenance."})
+                return
+            self.db.log_audit(session["username"], f"IPD_ADMIT:{rec['admission_number']}:{rec['bed_code']}", self._client_ip(), 201)
+            self._send_json(201, {"message": "Patient admitted to IPD bed", "admission": rec})
+            return
+
+        # IPD Clinical Discharge & Bed Charge Calculation (Owning Doctor or Admin ONLY; releases bed)
+        if path.startswith("/api/ipd/admissions/") and path.endswith("/discharge"):
+            session = self._require_session(
+                ("admin", "doctor"),
+                check_csrf=True,
+                forbidden_msg="Only the attending Doctor or Admin can discharge IPD patients",
+            )
+            if not session:
+                return
+            parts = path.strip("/").split("/")
+            if len(parts) != 5:
+                self._send_json(400, {"error": "Invalid IPD discharge route"})
+                return
+            try:
+                adm_id = int(parts[3])
+            except ValueError:
+                self._send_json(400, {"error": "Invalid admission ID"})
+                return
+            body, err = self._read_json_body()
+            if err or body is None:
+                body = {}
+            notes = sanitize_text(str(body.get("discharge_notes", "")), 400)
+            doc_scope = session["username"] if session.get("role") == "doctor" else None
+            rec, d_err = self.db.discharge_ipd_patient(
+                admission_id=adm_id,
+                discharged_by=session["username"],
+                doctor_scope=doc_scope,
+                discharge_notes=notes,
+            )
+            if d_err == "not_found":
+                self._send_json(404, {"error": "Admission record not found"})
+                return
+            if d_err == "forbidden":
+                self.db.log_audit(session["username"], f"BLOCKED_CROSS_DOCTOR_DISCHARGE:{adm_id}", self._client_ip(), 403)
+                self._send_json(403, {"error": "Access denied: cannot discharge another doctor's IPD patient"})
+                return
+            if d_err == "already_discharged":
+                self._send_json(409, {"error": "Patient is already discharged"})
+                return
+            self.db.log_audit(session["username"], f"IPD_DISCHARGE:{rec['admission_number']}:INR{rec['bed_charges_inr']}", self._client_ip(), 200)
+            self._send_json(200, {"message": "IPD patient discharged & bed released", "admission": rec})
+            return
+
         if path == "/api/staff/holidays":
             session = self._get_session()
             if not session:
@@ -2473,6 +2693,10 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(400, {"error": err or "Bad request"})
                 return
             raw_note = str(body.get("message", "")).strip()
+            channel = str(body.get("channel", "sms")).strip().lower()
+            if channel not in ("sms", "whatsapp", "both"):
+                self._send_json(400, {"error": "Invalid channel (choose sms, whatsapp, or both)."})
+                return
             if len(raw_note) < 3 or len(raw_note) > 260:
                 self._send_json(400, {"error": "Notification message must be 3 to 260 characters."})
                 return
@@ -2495,28 +2719,37 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 return
 
             clean_note = sanitize_text(raw_note, 260)
-            sms_body = (
+            msg_body = (
                 f"Shri R.M. Patil Hospital ({session['full_name']}) — "
                 f"Appt {appt['appointment_number']}: {clean_note}"
             )
-            delivery_status = self._dispatch_sms(appt["mobile"], sms_body)
-            note_rec = self.db.create_notification(
-                appointment_id=int(appt["id"]),
-                appointment_number=appt["appointment_number"],
-                doctor_username=appt["doctor_username"],
-                recipient_mobile=appt["mobile"],
-                notification_type="doctor_notification",
-                body=sms_body,
-                delivery_status=delivery_status,
-                sent_by=session["username"],
-            )
+            targets = ("sms", "whatsapp") if channel == "both" else (channel,)
+            saved_notes = []
+            for ch in targets:
+                d_status = self._dispatch_whatsapp(appt["mobile"], msg_body) if ch == "whatsapp" else self._dispatch_sms(appt["mobile"], msg_body)
+                saved_notes.append(
+                    self.db.create_notification(
+                        appointment_id=int(appt["id"]),
+                        appointment_number=appt["appointment_number"],
+                        doctor_username=appt["doctor_username"],
+                        recipient_mobile=appt["mobile"],
+                        notification_type="doctor_notification",
+                        body=msg_body,
+                        delivery_status=d_status,
+                        sent_by=session["username"],
+                        channel=ch,
+                    )
+                )
             self.db.log_audit(
                 session["username"],
-                f"SEND_NOTIFICATION:{appt['appointment_number']}",
+                f"SEND_NOTIFICATION:{channel.upper()}:{appt['appointment_number']}",
                 self._client_ip(),
                 201,
             )
-            self._send_json(201, {"message": "Notification sent", "notification": note_rec})
+            self._send_json(
+                201,
+                {"message": "Notification sent", "notification": saved_notes[0], "notifications": saved_notes},
+            )
             return
 
         self._send_json(404, {"error": "Not found"})
@@ -2525,6 +2758,38 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path = parsed.path
         if not self._check_rate_limit("public", self.cfg.rate_limit_public, 60.0):
+            return
+
+        if path.startswith("/api/ipd/beds/"):
+            session = self._require_session(
+                ("admin", "nurse"),
+                check_csrf=True,
+                forbidden_msg="Only Ward Nurses or Administrators can update bed maintenance state",
+            )
+            if not session:
+                return
+            try:
+                bed_id = int(path.rsplit("/", 1)[-1])
+            except ValueError:
+                self._send_json(400, {"error": "Invalid bed ID"})
+                return
+            body, err = self._read_json_body()
+            if err or body is None:
+                self._send_json(400, {"error": err or "Bad request"})
+                return
+            new_status = str(body.get("status", "")).strip().upper()
+            updated, b_err = self.db.set_ipd_bed_status(bed_id, new_status)
+            if b_err == "invalid_status":
+                self._send_json(400, {"error": "Status must be AVAILABLE or MAINTENANCE"})
+                return
+            if b_err == "not_found":
+                self._send_json(404, {"error": "Bed not found"})
+                return
+            if b_err == "occupied":
+                self._send_json(409, {"error": "Cannot change status while bed is OCCUPIED"})
+                return
+            self.db.log_audit(session["username"], f"IPD_BED_STATUS:{updated['bed_code']}:{new_status}", self._client_ip(), 200)
+            self._send_json(200, {"message": "Bed status updated", "bed": updated})
             return
 
         if path.startswith("/api/lab/tests/"):

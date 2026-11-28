@@ -55,6 +55,16 @@ HOT_QUERIES = [
         "SELECT id, status FROM appointments WHERE appointment_number = ?",
         ("APT-20261128-001",),
     ),
+    (
+        "IPD active admission lookup by bed",
+        "SELECT id FROM ipd_admissions WHERE bed_id = ? AND status = 'ADMITTED'",
+        (1,),
+    ),
+    (
+        "IPD active admission lookup by doctor",
+        "SELECT id, admission_number FROM ipd_admissions WHERE status = 'ADMITTED' AND doctor_username = ?",
+        ("dr_rohan",),
+    ),
 ]
 
 
