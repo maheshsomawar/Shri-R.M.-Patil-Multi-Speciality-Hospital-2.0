@@ -71,6 +71,11 @@
     pay_sub: 'फक्त सुरक्षित ऑनलाइन कन्सल्टेशन पेमेंट',
     lbl_fee: 'फी',
     lbl_reason: 'भेटीचे कारण (ऐच्छिक)',
+    lbl_ctype: 'तपासणीचा प्रकार *',
+    opt_in_person: 'हॉस्पिटल भेट (ओपीडी — चाकूर)',
+    opt_video_call: 'घरबसल्या व्हिडिओ कॉल (ऑनलाइन सल्ला)',
+    vid_box_title: 'ऑनलाइन व्हिडिओ सल्ला',
+    vid_join_btn: 'डॉक्टरांच्या व्हिडिओ कॉलमध्ये सहभागी व्हा →',
     lbl_consent: 'अपॉइंटमेंट निश्चित करण्यासाठी व पुष्टीकरण एसएमएस पाठवण्यासाठी श्री आर.एम. पाटील हॉस्पिटलकडे माझे नाव व मोबाईल क्रमांक साठवण्यास माझी संमती आहे.',
     lbl_wa: 'WhatsApp वरही अपॉइंटमेंट व ओपीडी क्रमांक अपडेट मिळवा (ऐच्छिक)',
     btn_book_sub: 'ऑनलाइन पेमेंटसह अपॉइंटमेंट निश्चित करा →',
@@ -462,6 +467,7 @@
         appointment_date: appointmentDate,
         slot_time: slotTime,
         payment_method: 'online_razorpay',
+        consultation_type: (document.getElementById('book-ctype') ? document.getElementById('book-ctype').value : 'in_person'),
         whatsapp_opt_in: whatsappOptIn,
         message: message
       })
@@ -565,6 +571,25 @@
           : 'Not Checked In Yet (Show Appointment No. at Reception)';
         document.getElementById('res-fee').textContent = '\u20B9' + a.consultation_fee + ' \u2014 Online (' + String(a.payment_status || 'PENDING').toUpperCase() + ')';
         document.getElementById('res-status-badge').textContent = String(a.status || 'confirmed').toUpperCase();
+        var vBox = document.getElementById('res-video-box');
+        var vSt = document.getElementById('res-video-status');
+        var vBtn = document.getElementById('res-video-join-btn');
+        if (vBox && a.consultation_type === 'video_call') {
+          vBox.classList.remove('hidden');
+          if (a.video_join_url) {
+            vSt.textContent = currentLang === 'mr' ? 'डॉक्टरांनी तुमची खाजगी व्हिडिओ कॉल रूम सुरू केली आहे!' : 'Doctor has opened your private video consultation room!';
+            vBtn.href = a.video_join_url;
+            vBtn.classList.remove('hidden');
+          } else if (String(a.payment_status || '').toUpperCase() !== 'PAID') {
+            vSt.textContent = currentLang === 'mr' ? 'व्हिडिओ सल्ला सुरू करण्यासाठी ऑनलाइन पेमेंट पूर्ण करा.' : 'Complete online payment to unlock your video consultation room.';
+            vBtn.classList.add('hidden');
+          } else {
+            vSt.textContent = currentLang === 'mr' ? 'पेमेंट पूर्ण! डॉक्टरांनी व्हिडिओ कॉल सुरू करण्याची प्रतीक्षा करा.' : 'Payment Confirmed! Waiting for Doctor to start the video call at your booked slot time.';
+            vBtn.classList.add('hidden');
+          }
+        } else if (vBox) {
+          vBox.classList.add('hidden');
+        }
         resCard.classList.remove('hidden');
       })
       .catch(function () {

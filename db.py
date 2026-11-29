@@ -406,6 +406,7 @@ class HospitalDB:
         patient_code: Optional[str] = None,
         slot_time: str = "",
         whatsapp_opt_in: bool = False,
+        consultation_type: str = "in_person",
     ) -> Dict[str, Any]:
         appt_date = appointment_date or ist_today()
         if appt_date < ist_today():
@@ -413,6 +414,8 @@ class HospitalDB:
         date_compact = appt_date.replace("-", "")
         ref_code = f"RMP-{secrets.token_hex(3).upper()}"
         qr_token = f"QR-{secrets.token_hex(12).upper()}"
+        ctype = "video_call" if str(consultation_type).strip().lower() == "video_call" else "in_person"
+        video_room_id = f"rmp-chakur-{secrets.token_hex(12)}" if ctype == "video_call" else ""
         now = int(time.time())
         wa_flag = 1 if whatsapp_opt_in else 0
 
@@ -447,8 +450,9 @@ class HospitalDB:
                         """
                         INSERT INTO appointments
                         (appointment_number, reference_code, appointment_date, slot_time, first_name, last_name,
-                         mobile, department, doctor_username, message, status, created_at, patient_code, qr_token, whatsapp_opt_in)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmed', ?, ?, ?, ?)
+                         mobile, department, doctor_username, message, status, created_at, patient_code, qr_token,
+                         whatsapp_opt_in, consultation_type, video_room_id, video_room_active)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmed', ?, ?, ?, ?, ?, ?, 0)
                         """,
                         (
                             appointment_number,
@@ -465,6 +469,8 @@ class HospitalDB:
                             patient_code,
                             qr_token,
                             wa_flag,
+                            ctype,
+                            video_room_id,
                         ),
                     )
                 except sqlite3.IntegrityError:
@@ -486,6 +492,8 @@ class HospitalDB:
                     "patient_code": patient_code,
                     "qr_token": qr_token,
                     "whatsapp_opt_in": bool(wa_flag),
+                    "consultation_type": ctype,
+                    "video_room_active": False,
                     "created_at": now,
                 }
 
@@ -500,6 +508,7 @@ class HospitalDB:
                 SELECT a.appointment_number, a.appointment_date, a.slot_time,
                        a.first_name, a.last_name, a.mobile, a.department,
                        a.status, a.checked_in_at, a.queue_token,
+                       a.consultation_type, a.video_room_id, a.video_room_active,
                        d.full_name AS doctor_name, d.qualification AS doctor_qualification,
                        d.consultation_fee_inr AS doc_fee,
                        p.amount_inr AS pay_amount, p.payment_status AS payment_status
@@ -516,6 +525,17 @@ class HospitalDB:
         stored_mob = str(row["mobile"] or "").strip()
         if not hmac.compare_digest(stored_mob, mob):
             return None
+        ctype = row["consultation_type"] or "in_person"
+        pay_st = str(row["payment_status"] or "PENDING").upper()
+        room_active = bool(row["video_room_active"])
+        room_id = str(row["video_room_id"] or "").strip()
+        can_join_video = (
+            ctype == "video_call"
+            and pay_st == "PAID"
+            and room_active
+            and bool(room_id)
+            and str(row["status"] or "").lower() != "cancelled"
+        )
         return {
             "appointment_number": row["appointment_number"],
             "appointment_date": row["appointment_date"],
@@ -524,15 +544,62 @@ class HospitalDB:
             "department": row["department"],
             "doctor_name": row["doctor_name"] or row["department"],
             "doctor_qualification": row["doctor_qualification"] or "",
+            "consultation_type": ctype,
             "status": row["status"],
             "checked_in": bool(row["checked_in_at"]),
             "queue_token": row["queue_token"] or "",
             "consultation_fee": int(row["pay_amount"] or row["doc_fee"] or 0),
-            "payment_status": row["payment_status"] or "pending",
+            "payment_status": pay_st,
+            "video_room_active": room_active if ctype == "video_call" else False,
+            "video_join_url": f"https://meet.jit.si/{room_id}" if can_join_video else "",
             "hospital_name": "Shri R.M. Patil Multi Speciality Hospital & Trauma Care",
             "hospital_address": "Manu-Madhav Plaza, SBI Bank Building, Near Old Bus Stand, Chakur, Dist. Latur, Maharashtra",
             "hospital_phones": ["02381-299133", "94217 62599"],
         }
+
+    def set_video_room_active(
+        self,
+        appointment_id: int,
+        active: bool,
+        doctor_username: str,
+        is_admin: bool = False,
+    ) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+        """Doctor or Admin atomically activates/ends an encrypted video room for a paid video_call appointment."""
+        with self._booking_lock:
+            with self._connect() as conn:
+                row = conn.execute(
+                    """
+                    SELECT a.id, a.appointment_number, a.doctor_username, a.status,
+                           a.consultation_type, a.video_room_id, p.payment_status
+                    FROM appointments a
+                    LEFT JOIN payments p ON p.appointment_id = a.id
+                    WHERE a.id = ?
+                    """,
+                    (appointment_id,),
+                ).fetchone()
+                if not row:
+                    return None, "Appointment not found."
+                if not is_admin and row["doctor_username"] != doctor_username:
+                    return None, "FORBIDDEN"
+                if row["consultation_type"] != "video_call":
+                    return None, "This appointment is an In-Person OPD visit, not a Video Consultation."
+                if str(row["status"] or "").lower() == "cancelled":
+                    return None, "Cannot start a video call for a cancelled appointment."
+                if active and str(row["payment_status"] or "").upper() != "PAID":
+                    return None, "Online payment must be completed (PAID) before starting the video consultation."
+                room_id = str(row["video_room_id"] or "").strip()
+                if not room_id:
+                    room_id = f"rmp-chakur-{secrets.token_hex(12)}"
+                conn.execute(
+                    "UPDATE appointments SET video_room_id = ?, video_room_active = ? WHERE id = ?",
+                    (room_id, 1 if active else 0, appointment_id),
+                )
+                return {
+                    "appointment_id": int(row["id"]),
+                    "appointment_number": row["appointment_number"],
+                    "video_room_active": bool(active),
+                    "video_join_url": f"https://meet.jit.si/{room_id}" if active else "",
+                }, None
 
     def get_appointment_by_id(
         self, appointment_id: int, doctor_username: Optional[str] = None
@@ -588,6 +655,8 @@ class HospitalDB:
                 SELECT a.id, a.appointment_number, a.reference_code, a.appointment_date, a.slot_time,
                        a.qr_token, a.queue_token, a.first_name, a.last_name, a.mobile, a.department,
                        a.doctor_username, a.message, a.status, a.created_at,
+                       COALESCE(a.consultation_type, 'in_person') AS consultation_type,
+                       COALESCE(a.video_room_active, 0) AS video_room_active,
                        COALESCE(p.payment_status, 'PENDING') AS payment_status,
                        COALESCE(p.amount_inr, 0) AS amount_inr,
                        COALESCE(p.receipt_number, '') AS receipt_number
@@ -599,7 +668,12 @@ class HospitalDB:
                 """,
                 tuple(params),
             ).fetchall()
-            return [dict(r) for r in rows]
+            out = []
+            for r in rows:
+                d = dict(r)
+                d["video_room_active"] = bool(d.get("video_room_active"))
+                out.append(d)
+            return out
 
     def get_appointment_summary(
         self,
@@ -661,18 +735,17 @@ class HospitalDB:
     def update_appointment_status(
         self, appointment_id: int, new_status: str, doctor_username: Optional[str] = None
     ) -> bool:
-        with self._connect() as conn:
-            if doctor_username:
-                cur = conn.execute(
-                    "UPDATE appointments SET status = ? WHERE id = ? AND doctor_username = ?",
-                    (new_status, appointment_id, doctor_username),
-                )
-            else:
-                cur = conn.execute(
-                    "UPDATE appointments SET status = ? WHERE id = ?",
-                    (new_status, appointment_id),
-                )
-            return cur.rowcount > 0
+        with self._booking_lock:
+            with self._connect() as conn:
+                if new_status == "cancelled":
+                    sql = "UPDATE appointments SET status = ?, video_room_active = 0 WHERE id = ?"
+                else:
+                    sql = "UPDATE appointments SET status = ? WHERE id = ?"
+                if doctor_username:
+                    cur = conn.execute(sql + " AND doctor_username = ?", (new_status, appointment_id, doctor_username))
+                else:
+                    cur = conn.execute(sql, (new_status, appointment_id))
+                return cur.rowcount > 0
 
     def create_notification(
         self,
@@ -897,17 +970,36 @@ class HospitalDB:
         with self._connect() as conn:
             rows = conn.execute(
                 """
-                SELECT id, appointment_number, reference_code, appointment_date, slot_time,
-                       qr_token, queue_token, first_name, last_name, mobile, department,
-                       doctor_username, message, status, patient_code, created_at
-                FROM appointments
-                WHERE patient_code = ? OR mobile = ?
-                ORDER BY appointment_date DESC, created_at DESC
+                SELECT a.id, a.appointment_number, a.reference_code, a.appointment_date, a.slot_time,
+                       a.qr_token, a.queue_token, a.first_name, a.last_name, a.mobile, a.department,
+                       a.doctor_username, a.message, a.status, a.patient_code, a.created_at,
+                       COALESCE(a.consultation_type, 'in_person') AS consultation_type,
+                       COALESCE(a.video_room_id, '') AS video_room_id,
+                       COALESCE(a.video_room_active, 0) AS video_room_active,
+                       COALESCE(p.payment_status, 'PENDING') AS payment_status
+                FROM appointments a
+                LEFT JOIN payments p ON p.appointment_id = a.id
+                WHERE a.patient_code = ? OR a.mobile = ?
+                ORDER BY a.appointment_date DESC, a.created_at DESC
                 LIMIT 100
                 """,
                 (patient_code, mobile),
             ).fetchall()
-            return [dict(r) for r in rows]
+            out = []
+            for r in rows:
+                d = dict(r)
+                can_join = (
+                    d["consultation_type"] == "video_call"
+                    and str(d["payment_status"]).upper() == "PAID"
+                    and bool(d["video_room_active"])
+                    and bool(d["video_room_id"])
+                    and str(d["status"]).lower() != "cancelled"
+                )
+                d["video_join_url"] = f"https://meet.jit.si/{d['video_room_id']}" if can_join else ""
+                d["video_room_active"] = bool(d["video_room_active"]) if d["consultation_type"] == "video_call" else False
+                d.pop("video_room_id", None)
+                out.append(d)
+            return out
 
     def get_patient_appointment_by_id(
         self, appointment_id: int, patient_code: str, mobile: str
@@ -1073,7 +1165,7 @@ class HospitalDB:
                 cur = conn.execute(
                     """
                     UPDATE appointments
-                    SET status = 'cancelled'
+                    SET status = 'cancelled', video_room_active = 0
                     WHERE id = ? AND (patient_code = ? OR mobile = ?) AND status NOT IN ('completed', 'cancelled')
                     """,
                     (appointment_id, patient_code, mobile),

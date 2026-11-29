@@ -1975,7 +1975,7 @@ def run_audit() -> Dict[str, Any]:
             )
             portals_ok = (
                 "l.ip_address || l.client_ip" in adm_html
-                and "73 / 73 PASS" in adm_html
+                and "75 / 75 PASS" in adm_html
                 and "/#booking-section" not in pat_html
                 and "/#appointment-hub" in pat_html
                 and 'rel="noopener noreferrer"' in pat_html
@@ -2228,6 +2228,155 @@ def run_audit() -> Dict[str, Any]:
                 and pf_no_secrets
                 and ui_73_ok,
                 f"pf_doc={st_pf_doc}, pf_adm={st_pf_adm}, checks={len(pf_obj.get('checks', []))}, no_secrets={pf_no_secrets}, ui_ok={ui_73_ok}",
+            )
+
+            # 74. Teleconsultation Video Room Security (Mandatory Online Payment, Doctor-Owned, Auto-Revoked)
+            srv.rate_limiter._buckets.clear()
+            st_vid_cash, _, _ = http_req(
+                port,
+                "POST",
+                "/api/appointments",
+                body={
+                    "first_name": "Meera",
+                    "last_name": "UnpaidVid",
+                    "mobile": "9812345679",
+                    "department": "General Medicine — Dr. Snehal Patil",
+                    "appointment_date": today_s,
+                    "payment_method": "pay_at_hospital",
+                    "consultation_type": "video_call",
+                    "message": "Video cash rejected",
+                },
+            )
+            st_vb, _, b_vb = http_req(
+                port,
+                "POST",
+                "/api/appointments",
+                body={
+                    "first_name": "Meera",
+                    "last_name": "Joshi",
+                    "mobile": "9812345670",
+                    "department": "General Medicine — Dr. Snehal Patil",
+                    "appointment_date": today_s,
+                    "payment_method": "online_razorpay",
+                    "consultation_type": "video_call",
+                    "message": "Follow-up fever check",
+                },
+            )
+            vb_json = json.loads(b_vb) if st_vb == 201 else {}
+            vb_id = vb_json.get("appointment", {}).get("id")
+            vb_no = vb_json.get("appointment", {}).get("appointment_number", "")
+            vb_ord = vb_json.get("payment", {}).get("provider_order_id", "")
+            st_vchk0, _, b_vchk0 = http_req(
+                port, "POST", "/api/appointments/check", body={"appointment_number": vb_no, "mobile": "9812345670"}
+            )
+            no_url_unpaid = st_vchk0 == 200 and json.loads(b_vchk0).get("appointment", {}).get("video_join_url") == ""
+            snehal_cookie, snehal_csrf = login("dr_snehal", cfg.staff_passwords["dr_snehal"])
+            rec74_cookie, rec74_csrf = login("reception", cfg.staff_passwords["reception"])
+            st_vstart_unpaid, _, _ = http_req(
+                port, "POST", f"/api/doctor/video/{vb_id}/start", headers={"Cookie": snehal_cookie, "X-CSRF-Token": snehal_csrf}
+            )
+            v_pay_id = "pay_vid_test_001"
+            v_sig = hmac.new(
+                cfg.razorpay_key_secret.encode("utf-8"),
+                f"{vb_ord}|{v_pay_id}".encode("utf-8"),
+                hashlib.sha256,
+            ).hexdigest()
+            st_vpay, _, _ = http_req(
+                port, "POST", "/api/payments/online/verify", body={"order_id": vb_ord, "payment_id": v_pay_id, "signature": v_sig}
+            )
+            st_vcross, _, _ = http_req(
+                port, "POST", f"/api/doctor/video/{vb_id}/start", headers={"Cookie": rohan_cookie, "X-CSRF-Token": rohan_csrf}
+            )
+            st_vrecp, _, _ = http_req(
+                port, "POST", f"/api/doctor/video/{vb_id}/start", headers={"Cookie": rec74_cookie, "X-CSRF-Token": rec74_csrf}
+            )
+            st_vstart_ok, _, _ = http_req(
+                port, "POST", f"/api/doctor/video/{vb_id}/start", headers={"Cookie": snehal_cookie, "X-CSRF-Token": snehal_csrf}
+            )
+            _, _, b_stf_list74 = http_req(port, "GET", "/api/staff/appointments", headers={"Cookie": snehal_cookie})
+            stf_rows74 = json.loads(b_stf_list74 or "{}").get("appointments", [])
+            stf_row74 = next((x for x in stf_rows74 if x.get("id") == vb_id), {})
+            st_vchk1, _, b_vchk1 = http_req(
+                port, "POST", "/api/appointments/check", body={"appointment_number": vb_no, "mobile": "9812345670"}
+            )
+            got_jitsi = st_vchk1 == 200 and str(json.loads(b_vchk1).get("appointment", {}).get("video_join_url", "")).startswith("https://meet.jit.si/rmp-chakur-")
+            st_vend, _, _ = http_req(
+                port, "POST", f"/api/doctor/video/{vb_id}/end", headers={"Cookie": snehal_cookie, "X-CSRF-Token": snehal_csrf}
+            )
+            st_vchk2, _, b_vchk2 = http_req(
+                port, "POST", "/api/appointments/check", body={"appointment_number": vb_no, "mobile": "9812345670"}
+            )
+            revoked_ok = st_vchk2 == 200 and json.loads(b_vchk2).get("appointment", {}).get("video_join_url") == ""
+            http_req(
+                port, "POST", f"/api/doctor/video/{vb_id}/start", headers={"Cookie": snehal_cookie, "X-CSRF-Token": snehal_csrf}
+            )
+            st_vcancel, _, _ = http_req(
+                port,
+                "PATCH",
+                f"/api/staff/appointments/{vb_id}",
+                body={"status": "cancelled"},
+                headers={"Cookie": snehal_cookie, "X-CSRF-Token": snehal_csrf},
+            )
+            _, _, b_vchk3 = http_req(
+                port, "POST", "/api/appointments/check", body={"appointment_number": vb_no, "mobile": "9812345670"}
+            )
+            st_vstart_after_cancel, _, _ = http_req(
+                port, "POST", f"/api/doctor/video/{vb_id}/start", headers={"Cookie": snehal_cookie, "X-CSRF-Token": snehal_csrf}
+            )
+            record(
+                "Teleconsultation Video Room Security (Paid-Only, Doctor-Owned, Revoked)",
+                st_vid_cash == 400
+                and st_vb == 201
+                and no_url_unpaid
+                and st_vstart_unpaid == 400
+                and st_vpay == 200
+                and st_vcross == 403
+                and st_vrecp == 403
+                and st_vstart_ok == 200
+                and stf_row74.get("consultation_type") == "video_call"
+                and stf_row74.get("video_room_active") is True
+                and got_jitsi
+                and st_vend == 200
+                and revoked_ok
+                and st_vcancel == 200
+                and json.loads(b_vchk3 or "{}").get("appointment", {}).get("video_join_url") == ""
+                and st_vstart_after_cancel == 400,
+                f"cash_400={st_vid_cash}, unpaid_blk={st_vstart_unpaid}, cross={st_vcross}/{st_vrecp}, jitsi={got_jitsi}, end_rev={revoked_ok}, cancel_rev={st_vcancel}/{st_vstart_after_cancel}",
+            )
+
+            # 75. Render Blueprint, PWA Manifest Route & /patient Standalone Portal Preserved
+            st_mf, h_mf, b_mf = http_req(port, "GET", "/manifest.json")
+            mf_json = json.loads(b_mf or "{}") if st_mf == 200 else {}
+            render_txt = open(os.path.join(BASE_DIR, "render.yaml"), encoding="utf-8").read()
+            st_pat75, _, _ = http_req(port, "GET", "/patient")
+            vid_ui_ok = (
+                'rel="manifest"' in idx_html
+                and 'id="book-ctype"' in idx_html
+                and 'id="res-video-box"' in idx_html
+                and 'id="res-video-join-btn"' in idx_html
+                and "consultation_type" in site_js
+                and "video_join_url" in site_js
+                and "start-video-btn" in stf_html
+                and "end-video-btn" in stf_html
+                and "video_join_url" in pat_html
+            )
+            render_ok = (
+                "runtime: docker" in render_txt
+                and "healthCheckPath: /api/health" in render_txt
+                and "TRUST_PROXY" in render_txt
+                and "SECURE_COOKIES" in render_txt
+                and "generateValue: true" in render_txt
+                and "RMP_" not in render_txt
+            )
+            record(
+                "Render Blueprint, PWA Manifest Route & Standalone /patient Preserved",
+                st_mf == 200
+                and "application/manifest+json" in h_mf.get("content-type", "")
+                and mf_json.get("start_url") == "/"
+                and st_pat75 == 200
+                and vid_ui_ok
+                and render_ok,
+                f"manifest={st_mf}, patient_portal={st_pat75}, vid_ui={vid_ui_ok}, render_yaml={render_ok}",
             )
 
             srv.rate_limiter._buckets.clear()

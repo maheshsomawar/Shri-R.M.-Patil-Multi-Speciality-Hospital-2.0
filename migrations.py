@@ -648,6 +648,17 @@ def _m013_mfa_and_ops_hardening(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE privacy_requests ADD COLUMN resolution_note TEXT NOT NULL DEFAULT ''")
 
 
+def _m014_teleconsultation_video_rooms(conn: sqlite3.Connection) -> None:
+    """Add consultation_type (in_person / video_call) and doctor-controlled encrypted video room fields."""
+    existing = {row[1] for row in conn.execute("PRAGMA table_info(appointments)").fetchall()}
+    if "consultation_type" not in existing:
+        conn.execute("ALTER TABLE appointments ADD COLUMN consultation_type TEXT NOT NULL DEFAULT 'in_person'")
+    if "video_room_id" not in existing:
+        conn.execute("ALTER TABLE appointments ADD COLUMN video_room_id TEXT NOT NULL DEFAULT ''")
+    if "video_room_active" not in existing:
+        conn.execute("ALTER TABLE appointments ADD COLUMN video_room_active INTEGER NOT NULL DEFAULT 0")
+
+
 MIGRATIONS: List[Tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("001_initial_schema", _m001_initial_schema),
     ("002_departments_and_doctors", _m002_departments_and_doctors),
@@ -662,6 +673,7 @@ MIGRATIONS: List[Tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("011_ipd_and_whatsapp", _m011_ipd_and_whatsapp),
     ("012_session_epoch_and_hardening", _m012_session_epoch_and_hardening),
     ("013_mfa_and_ops_hardening", _m013_mfa_and_ops_hardening),
+    ("014_teleconsultation_video_rooms", _m014_teleconsultation_video_rooms),
 ]
 
 

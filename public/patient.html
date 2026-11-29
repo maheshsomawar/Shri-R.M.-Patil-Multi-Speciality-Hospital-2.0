@@ -341,11 +341,12 @@
         apBox.innerHTML = appts.map(a => `
           <div class="row-item">
             <div>
-              <div style="font-family:monospace;font-weight:800;color:#00768A">${escHtml(a.appointment_number)} · ${escHtml(a.appointment_date)} ${escHtml(a.slot_time || "")}</div>
+              <div style="font-family:monospace;font-weight:800;color:#00768A">${escHtml(a.appointment_number)} · ${escHtml(a.appointment_date)} ${escHtml(a.slot_time || "")}${a.consultation_type === "video_call" ? ` <span class="badge" style="background:#ccfbf1;color:#115e59">VIDEO CALL</span>` : ""}</div>
               <div style="font-weight:700;color:#0f172a;margin-top:2px">${escHtml(a.department)} · <span class="badge">${escHtml(a.status)}</span></div>
               ${a.qr_token ? `<div style="font-size:11.5px;font-family:monospace;color:#64748b;margin-top:2px">QR: ${escHtml(a.qr_token)}${a.queue_token ? ` · Queue: ${escHtml(a.queue_token)}` : ""}</div>` : ""}
             </div>
             <div style="display:flex;flex-wrap:wrap;gap:6px">
+              ${a.video_join_url ? `<a href="${escHtml(a.video_join_url)}" target="_blank" rel="noopener noreferrer" class="btn-gold">Join Video Call &rarr;</a>` : ""}
               <a href="/api/receipts/${a.id}/print" target="_blank" rel="noopener noreferrer" class="btn-out">Print Receipt</a>
               ${a.status !== "cancelled" && a.status !== "completed" ? `
                 <button type="button" data-resched-id="${a.id}" data-doc="${escHtml(a.doctor_username || "")}" data-date="${escHtml(a.appointment_date)}" data-appt-no="${escHtml(a.appointment_number)}" class="pat-resched-btn btn-out">Reschedule</button>

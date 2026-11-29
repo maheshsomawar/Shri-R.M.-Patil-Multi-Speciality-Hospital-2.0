@@ -1477,6 +1477,22 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
             self.wfile.write(txt)
             return
 
+        if path == "/manifest.json":
+            mf_path = os.path.realpath(os.path.join(PUBLIC_DIR, "manifest.json"))
+            if not mf_path.startswith(os.path.realpath(PUBLIC_DIR) + os.sep) or not os.path.isfile(mf_path):
+                self._send_json(404, {"error": "Not found"})
+                return
+            with open(mf_path, "rb") as fh:
+                mf_bytes = fh.read()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/manifest+json; charset=utf-8")
+            self.send_header("Content-Length", str(len(mf_bytes)))
+            self.send_header("Cache-Control", "public, max-age=3600")
+            self._apply_security_headers(is_api=False)
+            self.end_headers()
+            self.wfile.write(mf_bytes)
+            return
+
         if path == "/favicon.ico":
             icon = (
                 b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
@@ -1804,6 +1820,13 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
             if payment_method not in ("pay_at_hospital", "online_razorpay"):
                 self._send_json(400, {"error": "Invalid payment_method (choose pay_at_hospital or online_razorpay)."})
                 return
+            raw_ctype = str(body.get("consultation_type", "in_person")).strip().lower()
+            if raw_ctype not in ("in_person", "video_call"):
+                self._send_json(400, {"error": "Invalid consultation_type (choose in_person or video_call)."})
+                return
+            if raw_ctype == "video_call" and payment_method != "online_razorpay":
+                self._send_json(400, {"error": "Video Call consultations require mandatory online_razorpay payment."})
+                return
             raw_slot = str(body.get("slot_time", "")).strip()
             whatsapp_opt_in = bool(body.get("whatsapp_opt_in", False))
             if raw_slot and not TIME_RE.match(raw_slot):
@@ -1821,6 +1844,7 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                     patient_code=linked_patient_code,
                     slot_time=raw_slot,
                     whatsapp_opt_in=whatsapp_opt_in,
+                    consultation_type=raw_ctype,
                 )
             except SlotConflictError as exc:
                 self._send_json(409, {"error": str(exc)})
@@ -1890,6 +1914,7 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                     "slot_time": record["slot_time"],
                     "department": record["department"],
                     "status": record["status"],
+                    "consultation_type": record.get("consultation_type", "in_person"),
                     "qr_token": record["qr_token"],
                     "whatsapp_opt_in": record.get("whatsapp_opt_in", False),
                     "message": record["message"],
@@ -1910,6 +1935,43 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
             if idem_cache_key:
                 self.server.idempotency_cache.set(idem_cache_key, booking_response)  # type: ignore[attr-defined]
             self._send_json(201, booking_response)
+            return
+
+        # Doctor / Admin Teleconsultation Video Room Controls (PAID + owning doctor required)
+        if path.startswith("/api/doctor/video/") and (path.endswith("/start") or path.endswith("/end")):
+            session = self._require_session(
+                ("doctor", "admin"),
+                check_csrf=True,
+                forbidden_msg="Doctor or Admin role required for video consultations",
+            )
+            if not session:
+                return
+            parts = path.strip("/").split("/")
+            if len(parts) != 5 or not parts[3].isdigit():
+                self._send_json(400, {"error": "Invalid video route"})
+                return
+            appt_id = int(parts[3])
+            activate = parts[4] == "start"
+            res_vid, verr = self.db.set_video_room_active(
+                appointment_id=appt_id,
+                active=activate,
+                doctor_username=session["username"],
+                is_admin=(session.get("role") == "admin"),
+            )
+            if verr == "FORBIDDEN":
+                self.db.log_audit(session["username"], f"CROSS_DOC_VIDEO_BLOCKED:{appt_id}", self._client_ip(), 403)
+                self._send_json(403, {"error": "You can only control video rooms for your own patients."})
+                return
+            if verr or not res_vid:
+                self._send_json(400, {"error": verr or "Cannot update video room"})
+                return
+            self.db.log_audit(
+                session["username"],
+                f"VIDEO_ROOM_{'STARTED' if activate else 'ENDED'}:{res_vid['appointment_number']}",
+                self._client_ip(),
+                200,
+            )
+            self._send_json(200, {"message": "Video consultation started" if activate else "Video consultation ended", "video": res_vid})
             return
 
         # Doctor / Staff sends notification to a specific patient (strict ownership + CSRF + rate limit)

@@ -1,0 +1,18 @@
+{
+  "name": "Shri R.M. Patil Multi Speciality Hospital",
+  "short_name": "R.M. Patil Hospital",
+  "description": "24x7 Multi Speciality Hospital & Trauma Care, Chakur, Dist. Latur. Book OPD & Video Consultations online or check status from home.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#00768A",
+  "lang": "en-IN",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' rx='40' fill='%2300768A'/%3E%3Cpath d='M81 42h30v39h39v30h-39v39H81v-39H42V81h39z' fill='%23fff'/%3E%3C/svg%3E",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

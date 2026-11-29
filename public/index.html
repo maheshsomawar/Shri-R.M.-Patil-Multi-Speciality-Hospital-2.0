@@ -35,6 +35,8 @@
   }
   </script>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 64 64%27%3E%3Crect width=%2764%27 height=%2764%27 rx=%2716%27 fill=%27%2300768A%27/%3E%3Cpath d=%27M27 14h10v13h13v10H37v13H27V37H14V27h13z%27 fill=%27%23fff%27/%3E%3C/svg%3E" />
+  <link rel="manifest" href="/manifest.json" />
+  <meta name="theme-color" content="#00768A" />
   <link rel="preload" href="/assets/site.v1.css" as="style" />
   <link rel="stylesheet" href="/assets/site.v1.css" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -353,6 +355,13 @@
                 </div>
 
                 <div class="grid-2">
+                  <div class="field">
+                    <label for="book-ctype" data-i18n="lbl_ctype">Consultation Mode *</label>
+                    <select id="book-ctype" required>
+                      <option value="in_person" data-i18n="opt_in_person">Hospital Visit (In-Person OPD &mdash; Chakur)</option>
+                      <option value="video_call" data-i18n="opt_video_call">Video Call from Home (Online Teleconsultation)</option>
+                    </select>
+                  </div>
                   <!-- ONLINE PAYMENT ONLY -->
                   <div class="pay-only-box">
                     <div>
@@ -366,11 +375,11 @@
                     </div>
                     <input type="hidden" id="book-payment" value="online_razorpay" />
                   </div>
+                </div>
 
-                  <div class="field">
-                    <label for="book-message" data-i18n="lbl_reason">Reason for Visit (Optional)</label>
-                    <input type="text" id="book-message" data-i18n-ph="reason_ph" placeholder="Brief note for the doctor (optional)" maxlength="250" />
-                  </div>
+                <div class="field">
+                  <label for="book-message" data-i18n="lbl_reason">Reason for Visit (Optional)</label>
+                  <input type="text" id="book-message" data-i18n-ph="reason_ph" placeholder="Brief note for the doctor (optional)" maxlength="250" />
                 </div>
 
                 <label class="consent-box">
@@ -465,6 +474,14 @@
                 <div><div class="info-k">Check-In &amp; Queue Token</div><div id="res-checkin" class="info-v">-</div></div>
                 <div><div class="info-k">Online Consultation Fee</div><div id="res-fee" class="info-v">-</div></div>
                 <div><div class="info-k">Hospital Helpline</div><div class="info-v" style="color:#00768A">02381-299133 / 94217 62599</div></div>
+              </div>
+
+              <div id="res-video-box" class="hidden" style="background:#ecfdf5;border:1.5px solid #10b981;border-radius:14px;padding:14px 16px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px">
+                <div>
+                  <div style="font-size:11px;font-weight:800;text-transform:uppercase;color:#047857" data-i18n="vid_box_title">Online Video Consultation</div>
+                  <div id="res-video-status" style="font-size:13.5px;font-weight:700;color:#0f172a;margin-top:2px">Waiting for Doctor to start your video call...</div>
+                </div>
+                <a id="res-video-join-btn" href="#" target="_blank" rel="noopener noreferrer" class="hidden btn-hero-gold" style="padding:10px 20px;min-height:42px;font-size:13.5px" data-i18n="vid_join_btn">Join Doctor Video Call &rarr;</a>
               </div>
 
               <div class="no-print" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px">

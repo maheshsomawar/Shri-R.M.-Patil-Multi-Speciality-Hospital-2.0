@@ -1679,9 +1679,15 @@
           var s = String(a.status || 'confirmed').toLowerCase();
           var cls = s === 'cancelled' ? 'b-red' : (s === 'completed' ? 'b-blue' : (s === 'pending' ? 'b-amber' : 'b-green'));
           var paySt = a.payment_status || 'PENDING';
+          var isVid = a.consultation_type === 'video_call';
+          var vidBadge = isVid ? (' <span class="badge ' + (a.video_room_active ? 'b-teal' : 'b-amber') + '">' + (a.video_room_active ? 'VIDEO LIVE' : 'VIDEO CALL') + '</span>') : '';
           var btns = '<a href="/api/receipts/' + esc(a.id) + '/print" target="_blank" rel="noopener noreferrer" class="btn-out">Receipt</a>';
           if (canCollect && paySt !== 'PAID' && paySt !== 'REFUNDED' && s !== 'cancelled') {
             btns += ' <button type="button" class="btn-teal collect-btn" data-id="' + esc(a.id) + '">Collect &#8377;</button>';
+          }
+          if (isVid && (role === 'doctor' || role === 'admin') && s !== 'cancelled' && s !== 'completed') {
+            btns += ' <button type="button" class="btn-teal start-video-btn" data-id="' + esc(a.id) + '">Start Video</button>';
+            btns += ' <button type="button" class="btn-out end-video-btn" data-id="' + esc(a.id) + '">End Video</button>';
           }
           if (canModClinical) {
             btns += ' <button type="button" class="btn-out sms-btn" data-id="' + esc(a.id) + '">SMS</button>';
@@ -1690,8 +1696,37 @@
               btns += ' <button type="button" class="btn-red cancel-appt-btn" data-id="' + esc(a.id) + '" data-no="' + esc(a.appointment_number) + '">Cancel</button>';
             }
           }
-          return '<tr><td><strong>' + esc(a.appointment_number) + '</strong></td><td>' + esc((a.first_name || '') + ' ' + (a.last_name || '')) + '<div style="font-size:11px;color:#64748b">+91 ' + esc(a.mobile) + '</div></td><td>' + esc(a.department) + '</td><td>' + esc(a.appointment_date) + (a.slot_time ? ' ' + esc(a.slot_time) : '') + '</td><td><span class="badge ' + cls + '">' + esc(s) + '</span> <span style="font-size:11px;font-family:monospace">' + esc(paySt) + ' &#8377;' + esc(a.amount_inr || 0) + '</span></td><td><div style="display:flex;flex-wrap:wrap;gap:5px">' + btns + '</div></td></tr>';
+          return '<tr><td><strong>' + esc(a.appointment_number) + '</strong>' + vidBadge + '</td><td>' + esc((a.first_name || '') + ' ' + (a.last_name || '')) + '<div style="font-size:11px;color:#64748b">+91 ' + esc(a.mobile) + '</div></td><td>' + esc(a.department) + '</td><td>' + esc(a.appointment_date) + (a.slot_time ? ' ' + esc(a.slot_time) : '') + '</td><td><span class="badge ' + cls + '">' + esc(s) + '</span> <span style="font-size:11px;font-family:monospace">' + esc(paySt) + ' &#8377;' + esc(a.amount_inr || 0) + '</span></td><td><div style="display:flex;flex-wrap:wrap;gap:5px">' + btns + '</div></td></tr>';
         }).join('');
+
+        tbody.querySelectorAll('.start-video-btn').forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            var id = btn.getAttribute('data-id');
+            fetch('/api/doctor/video/' + encodeURIComponent(id) + '/start', {
+              method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken }, body: '{}'
+            }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (res) {
+              if (res.ok && res.d.video && res.d.video.video_join_url) {
+                window.open(res.d.video.video_join_url, '_blank', 'noopener,noreferrer');
+                toast('Video consultation room started!');
+                loadRoleData();
+              } else {
+                toast((res.d && res.d.error) || 'Online payment must be PAID before starting.', 'red');
+              }
+            });
+          });
+        });
+
+        tbody.querySelectorAll('.end-video-btn').forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            var id = btn.getAttribute('data-id');
+            fetch('/api/doctor/video/' + encodeURIComponent(id) + '/end', {
+              method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken }, body: '{}'
+            }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (res) {
+              if (res.ok) { toast('Video consultation room ended & link revoked.'); loadRoleData(); }
+              else toast((res.d && res.d.error) || 'Could not end video room', 'red');
+            });
+          });
+        });
 
         tbody.querySelectorAll('.collect-btn').forEach(function (btn) {
           btn.addEventListener('click', function () {
