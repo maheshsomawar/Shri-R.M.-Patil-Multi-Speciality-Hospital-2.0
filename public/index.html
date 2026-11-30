@@ -59,12 +59,13 @@
       </a>
 
       <div class="top-actions">
+        <button type="button" id="lang-toggle-btn" class="lang-pill" aria-label="Switch language between English and Marathi" aria-pressed="false">&#2350;&#2352;&#2366;&#2336;&#2368;</button>
         <a href="tel:02381299133" class="pill-call pill-emergency">
-          <span class="pill-tag tag-orange">Emergency 24&times;7</span>
+          <span class="pill-tag tag-orange" data-i18n="pill_emerg">Emergency 24&times;7</span>
           <span>02381-299133</span>
         </a>
         <a href="tel:+919421762599" class="pill-call pill-helpline">
-          <span class="pill-tag tag-teal">Helpline</span>
+          <span class="pill-tag tag-teal" data-i18n="pill_help">Helpline</span>
           <span>94217 62599</span>
         </a>
         <button type="button" id="mobile-menu-btn" class="menu-btn" aria-label="Toggle Menu">
@@ -78,26 +79,26 @@
     <div class="nav-row">
       <div class="nav-inner">
         <nav class="nav-links" aria-label="Primary Navigation">
-          <a href="#specialties">Services</a>
-          <a href="#doctors">Doctors</a>
-          <a href="#why-choose-us">Why Choose Us</a>
-          <button type="button" id="nav-check-btn">Check Appointment</button>
-          <a href="#contact">Contact</a>
+          <a href="#specialties" data-i18n="nav_services">Services</a>
+          <a href="#doctors" data-i18n="nav_doctors">Doctors</a>
+          <a href="#why-choose-us" data-i18n="nav_why">Why Choose Us</a>
+          <button type="button" id="nav-check-btn" data-i18n="nav_check">Check Appointment</button>
+          <a href="#contact" data-i18n="nav_contact">Contact</a>
         </nav>
         <button type="button" id="nav-book-btn" class="btn-gold-sm">
-          <span>Book Appointment</span>
+          <span data-i18n="nav_book">Book Appointment</span>
           <span aria-hidden="true">&rarr;</span>
         </button>
       </div>
     </div>
 
     <nav id="mobile-menu" class="hidden mobile-drawer" aria-label="Mobile Navigation">
-      <a href="#specialties">Services</a>
-      <a href="#doctors">Doctors</a>
-      <a href="#why-choose-us">Why Choose Us</a>
-      <button type="button" id="mob-check-btn" class="mob-link" style="color:#00768A">Check Appointment</button>
-      <a href="#contact">Contact</a>
-      <button type="button" id="mob-book-btn" class="mob-cta">Book Appointment &rarr;</button>
+      <a href="#specialties" data-i18n="nav_services">Services</a>
+      <a href="#doctors" data-i18n="nav_doctors">Doctors</a>
+      <a href="#why-choose-us" data-i18n="nav_why">Why Choose Us</a>
+      <button type="button" id="mob-check-btn" class="mob-link" style="color:#00768A" data-i18n="nav_check">Check Appointment</button>
+      <a href="#contact" data-i18n="nav_contact">Contact</a>
+      <button type="button" id="mob-book-btn" class="mob-cta" data-i18n="mob_book">Book Appointment &rarr;</button>
     </nav>
   </header>
 
@@ -109,7 +110,7 @@
           <div>
             <div class="hero-badge">
               <span class="hero-dot" aria-hidden="true"></span>
-              <span>Multi Speciality &amp; Trauma Care</span>
+              <span data-i18n="hero_badge">Multi Speciality &amp; Trauma Care</span>
             </div>
 
             <h1 class="font-serif-hero hero-h1">
@@ -121,16 +122,16 @@
 
             <div class="hero-motto">&#2384; &#2360;&#2352;&#2381;&#2357;&#2375; &#2349;&#2357;&#2344;&#2381;&#2340;&#2369; &#2360;&#2369;&#2326;&#2367;&#2344;&#2307; &#2360;&#2352;&#2381;&#2357;&#2375; &#2360;&#2344;&#2381;&#2340;&#2369; &#2344;&#2367;&#2352;&#2366;&#2350;&#2351;&#2366;&#2307;</div>
 
-            <p class="hero-desc">
+            <p class="hero-desc" data-i18n="hero_desc">
               A trusted multi-speciality hospital providing world-class orthopaedic, obstetric, dental, and general medical care &mdash; with 24&times;7 normal delivery, C-section, bone surgery, and dental surgery services.
             </p>
 
             <div class="hero-ctas">
               <button type="button" id="hero-book-btn" class="btn-hero-gold">
-                <span>Book Appointment</span>
+                <span data-i18n="nav_book">Book Appointment</span>
                 <span class="arrow-c" aria-hidden="true">&rarr;</span>
               </button>
-              <a href="tel:02381299133" class="btn-hero-outline">Call Now</a>
+              <a href="tel:02381299133" class="btn-hero-outline" data-i18n="hero_call">Call Now</a>
             </div>
           </div>
 
@@ -138,21 +139,21 @@
             <div class="stats-col">
               <div class="stat-card">
                 <div class="font-serif-hero stat-num stat-aqua">24&times;7</div>
-                <div class="stat-lbl">Emergency Care</div>
+                <div class="stat-lbl" data-i18n="stat_emerg">Emergency Care</div>
               </div>
               <div class="stat-card">
                 <div class="font-serif-hero stat-num stat-aqua">100%</div>
-                <div class="stat-lbl">Dedicated Care</div>
+                <div class="stat-lbl" data-i18n="stat_ded">Dedicated Care</div>
               </div>
             </div>
             <div class="stats-col stats-col-offset">
               <div class="stat-card">
                 <div class="font-serif-hero stat-num stat-gold">4+</div>
-                <div class="stat-lbl">Specialist Doctors</div>
+                <div class="stat-lbl" data-i18n="stat_docs">Specialist Doctors</div>
               </div>
               <div class="stat-card">
                 <div class="font-serif-hero stat-num stat-gold">&infin;</div>
-                <div class="stat-lbl">Patient Trust</div>
+                <div class="stat-lbl" data-i18n="stat_trust">Patient Trust</div>
               </div>
             </div>
           </div>
@@ -162,32 +163,32 @@
         <div class="tiles-grid">
           <button type="button" id="tile-book-btn" class="tile tile-gold">
             <div>
-              <h2>Book Appointment</h2>
-              <p>Instant OPD slot booking with online payment</p>
+              <h2 data-i18n="nav_book">Book Appointment</h2>
+              <p data-i18n="tile_book_p">Instant OPD slot booking with online payment</p>
             </div>
             <span class="tile-arrow" aria-hidden="true">&rarr;</span>
           </button>
 
           <a href="#doctors" class="tile tile-mint">
             <div>
-              <h2>Our Doctors</h2>
-              <p>Meet our 4 qualified specialist doctors</p>
+              <h2 data-i18n="tile_doc_h">Our Doctors</h2>
+              <p data-i18n="tile_doc_p">Meet our 4 qualified specialist doctors</p>
             </div>
             <span class="tile-arrow" aria-hidden="true">&rarr;</span>
           </a>
 
           <button type="button" id="tile-check-btn" class="tile tile-rose">
             <div>
-              <h2>Check Appointment</h2>
-              <p>Verify booking status &amp; token from home</p>
+              <h2 data-i18n="nav_check">Check Appointment</h2>
+              <p data-i18n="tile_chk_p">Verify booking status &amp; token from home</p>
             </div>
             <span class="tile-arrow" aria-hidden="true">&rarr;</span>
           </button>
 
           <a href="#contact" class="tile tile-sky">
             <div>
-              <h2>24&times;7 Emergency Care</h2>
-              <p>Immediate trauma &amp; accident helpline</p>
+              <h2 data-i18n="tile_emg_h">24&times;7 Emergency Care</h2>
+              <p data-i18n="tile_emg_p">Immediate trauma &amp; accident helpline</p>
             </div>
             <span class="tile-arrow" aria-hidden="true">&rarr;</span>
           </a>
@@ -199,36 +200,36 @@
     <section id="specialties" class="no-print sec">
       <div class="wrap">
         <div class="sec-head">
-          <span class="sec-tag">Specialties &amp; Facilities</span>
-          <h2 class="sec-title">Explore Our Centres of Clinical Care</h2>
-          <p class="sec-sub">Dedicated specialist consultations, safe maternity care, round-the-clock trauma response, and online video consultations from home.</p>
+          <span class="sec-tag" data-i18n="spec_tag">Specialties &amp; Facilities</span>
+          <h2 class="sec-title" data-i18n="spec_title">Explore Our Centres of Clinical Care</h2>
+          <p class="sec-sub" data-i18n="spec_sub">Dedicated specialist consultations, safe maternity care, round-the-clock trauma response, and online video consultations from home.</p>
         </div>
 
         <div class="cards-3">
           <div class="card">
             <div class="card-ico">ORTHO</div>
-            <h3>Orthopaedics &amp; Trauma Care</h3>
-            <p>Fracture care, joint pain management, bone surgery, spine consultations, and 24&times;7 accident stabilization.</p>
+            <h3 data-i18n="c1_h">Orthopaedics &amp; Trauma Care</h3>
+            <p data-i18n="c1_p">Fracture care, joint pain management, bone surgery, spine consultations, and 24&times;7 accident stabilization.</p>
           </div>
           <div class="card">
             <div class="card-ico">OBGY</div>
-            <h3>Obstetrics &amp; Gynaecology</h3>
-            <p>Complete maternity care, antenatal check-ups, 24&times;7 normal delivery, C-section, and women's health services.</p>
+            <h3 data-i18n="c2_h">Obstetrics &amp; Gynaecology</h3>
+            <p data-i18n="c2_p">Complete maternity care, antenatal check-ups, 24&times;7 normal delivery, C-section, and women's health services.</p>
           </div>
           <div class="card">
             <div class="card-ico">DENT</div>
-            <h3>Dental Surgery</h3>
-            <p>Painless dental procedures, root canal treatments, scaling, extractions, and preventive oral care.</p>
+            <h3 data-i18n="c3_h">Dental Surgery</h3>
+            <p data-i18n="c3_p">Painless dental procedures, root canal treatments, scaling, extractions, and preventive oral care.</p>
           </div>
           <div class="card">
             <div class="card-ico">MED</div>
-            <h3>General Medicine</h3>
-            <p>Primary physician consultations, fever &amp; infection care, diabetes, blood pressure, and preventive check-ups.</p>
+            <h3 data-i18n="c4_h">General Medicine</h3>
+            <p data-i18n="c4_p">Primary physician consultations, fever &amp; infection care, diabetes, blood pressure, and preventive check-ups.</p>
           </div>
           <div class="card">
             <div class="card-ico ico-orange">24&times;7</div>
-            <h3>24&times;7 Accident &amp; Emergency</h3>
-            <p>Immediate emergency stabilization and trauma response available day and night on 02381-299133.</p>
+            <h3 data-i18n="c5_h">24&times;7 Accident &amp; Emergency</h3>
+            <p data-i18n="c5_p">Immediate emergency stabilization and trauma response available day and night on 02381-299133.</p>
           </div>
         </div>
       </div>
@@ -239,23 +240,23 @@
       <div class="wrap">
         <div class="why-ocean">
           <div>
-            <h2 style="margin:0;font-size:clamp(1.5rem,3.5vw,2rem);font-weight:900;line-height:1.2">Why Choose Shri R.M. Patil Hospital?</h2>
-            <p style="margin:12px 0 0;font-size:14.5px;color:rgba(240,253,250,.92);line-height:1.65">
+            <h2 style="margin:0;font-size:clamp(1.5rem,3.5vw,2rem);font-weight:900;line-height:1.2" data-i18n="why_title">Why Choose Shri R.M. Patil Hospital?</h2>
+            <p style="margin:12px 0 0;font-size:14.5px;color:rgba(240,253,250,.92);line-height:1.65" data-i18n="why_sub">
               We combine experienced multi-speciality doctors, 24&times;7 emergency trauma readiness, video consultations from home, and hassle-free zero-login online appointment booking for families across Chakur and Latur district.
             </p>
             <div class="why-grid-4" style="grid-template-columns:repeat(auto-fit,minmax(130px,1fr))">
-              <div class="why-stat"><div class="why-stat-v">24&times;7</div><div class="why-stat-k">Emergency &amp; Trauma</div></div>
-              <div class="why-stat"><div class="why-stat-v">4</div><div class="why-stat-k">Specialist Doctors</div></div>
-              <div class="why-stat"><div class="why-stat-v">Zero Login</div><div class="why-stat-k">Instant Confirmation</div></div>
+              <div class="why-stat"><div class="why-stat-v">24&times;7</div><div class="why-stat-k" data-i18n="why_s1">Emergency &amp; Trauma</div></div>
+              <div class="why-stat"><div class="why-stat-v">4</div><div class="why-stat-k" data-i18n="stat_docs">Specialist Doctors</div></div>
+              <div class="why-stat"><div class="why-stat-v" data-i18n="why_s4_v">Zero Login</div><div class="why-stat-k" data-i18n="why_s4_k">Instant Confirmation</div></div>
             </div>
           </div>
 
           <div class="why-box">
-            <h3>Patient-First Hospital Standards</h3>
+            <h3 data-i18n="why_box_h">Patient-First Hospital Standards</h3>
             <ul class="why-list">
-              <li><span class="chk" aria-hidden="true">&#10003;</span><span><strong>Verified Specialist Care:</strong> Direct consultations with qualified Orthopaedician, Obgy Specialist, Dental Surgeon, and General Physician.</span></li>
-              <li><span class="chk" aria-hidden="true">&#10003;</span><span><strong>Transparent Online Booking:</strong> Select live available time slots with secure online payment and instant SMS confirmation.</span></li>
-              <li><span class="chk" aria-hidden="true">&#10003;</span><span><strong>Privacy-Protected Home Check:</strong> Verify your appointment confirmation and queue token from home using your Appointment Number + Mobile Number.</span></li>
+              <li><span class="chk" aria-hidden="true">&#10003;</span><span data-i18n="why_l1">Verified Specialist Care: Direct consultations with qualified Orthopaedician, Obgy Specialist, Dental Surgeon, and General Physician.</span></li>
+              <li><span class="chk" aria-hidden="true">&#10003;</span><span data-i18n="why_l2">Transparent Online Booking: Select live available time slots with secure online payment and instant SMS confirmation.</span></li>
+              <li><span class="chk" aria-hidden="true">&#10003;</span><span data-i18n="why_l3">Privacy-Protected Home Check: Verify your appointment confirmation and queue token from home using your Appointment Number + Mobile Number.</span></li>
             </ul>
           </div>
         </div>
@@ -266,16 +267,16 @@
     <section id="doctors" class="no-print sec">
       <div class="wrap">
         <div class="sec-head">
-          <span class="sec-tag">Experienced Medical Team</span>
-          <h2 class="sec-title">Our Specialist Doctors</h2>
-          <p class="sec-sub">Select a specialist below to book your OPD appointment directly.</p>
+          <span class="sec-tag" data-i18n="doc_tag">Experienced Medical Team</span>
+          <h2 class="sec-title" data-i18n="doc_title">Our Specialist Doctors</h2>
+          <p class="sec-sub" data-i18n="doc_sub">Select a specialist below to book your OPD appointment directly.</p>
         </div>
                 <div class="doc-search-bar">
           <label for="doctor-search" class="sr-only">Search doctors by name or specialty</label>
-          <input type="search" id="doctor-search" placeholder="Search doctor by name, degree, or specialty..." />
+          <input type="search" id="doctor-search" data-i18n-ph="doc_search_ph" placeholder="Search doctor by name, degree, or specialty..." />
           <label for="doctor-dept-filter" class="sr-only">Filter by department</label>
           <select id="doctor-dept-filter">
-            <option value="">All Departments</option>
+            <option value="" data-i18n="doc_all_depts">All Departments</option>
             <option value="Orthopaedics">Orthopaedics</option>
             <option value="Obstetrics">Obstetrics &amp; Gynaecology</option>
             <option value="Dental">Dental Surgery</option>
@@ -291,8 +292,8 @@
       <div class="wrap-md">
         <div class="hub-card">
           <div class="no-print tabs-row">
-            <button type="button" id="tab-book-btn" class="tab-btn active">Book Appointment</button>
-            <button type="button" id="tab-check-btn" class="tab-btn">Check / Join Video Appointment</button>
+            <button type="button" id="tab-book-btn" class="tab-btn active" data-i18n="nav_book">Book Appointment</button>
+            <button type="button" id="tab-check-btn" class="tab-btn" data-i18n="tab_check">Check / Join Video Appointment</button>
           </div>
 
           <!-- TAB 1: BOOK APPOINTMENT -->
@@ -300,16 +301,16 @@
             <div id="booking-form-wrap">
               <div class="form-head">
                 <div>
-                  <h2>Book an OPD Appointment</h2>
-                  <p>Instant confirmation &mdash; no account or password required.</p>
+                  <h2 data-i18n="book_h2">Book an OPD Appointment</h2>
+                  <p data-i18n="book_sub">Instant confirmation &mdash; no account or password required.</p>
                 </div>
-                <span class="online-pill">Online Payment Only (UPI / Card / NetBanking)</span>
+                <span class="online-pill" data-i18n="online_pill">Online Payment Only (UPI / Card / NetBanking)</span>
               </div>
 
               <form id="booking-form" class="form-stack" novalidate>
                 <div class="grid-2">
                   <div class="field">
-                    <label for="book-department">Select Specialty &amp; Doctor *</label>
+                    <label for="book-department" data-i18n="lbl_dept">Select Specialty &amp; Doctor *</label>
                     <select id="book-department" required>
                       <option value="Orthopaedics — Dr. Rohan Patil">Orthopaedics &mdash; Dr. Rohan Patil (&#8377;500)</option>
                       <option value="Obstetrics & Gynaecology — Dr. Rahul Patil">Obstetrics &amp; Gynaecology &mdash; Dr. Rahul Patil (&#8377;500)</option>
@@ -318,14 +319,14 @@
                     </select>
                   </div>
                   <div class="field">
-                    <label for="book-date">Appointment Date *</label>
+                    <label for="book-date" data-i18n="lbl_date">Appointment Date *</label>
                     <input type="date" id="book-date" required />
                   </div>
                 </div>
 
                 <div>
                   <div class="slots-head">
-                    <span style="font-size:11.5px;font-weight:800;text-transform:uppercase;letter-spacing:.04em;color:#475569">Available Time Slot *</span>
+                    <span style="font-size:11.5px;font-weight:800;text-transform:uppercase;letter-spacing:.04em;color:#475569" data-i18n="lbl_slot">Available Time Slot *</span>
                     <span id="slots-status-label" style="font-size:12px;color:#64748b">Loading live slots...</span>
                   </div>
                   <div id="slots-grid" class="slots-grid"></div>
@@ -334,36 +335,36 @@
 
                 <div class="grid-3">
                   <div class="field">
-                    <label for="book-first">First Name *</label>
+                    <label for="book-first" data-i18n="lbl_first">First Name *</label>
                     <input type="text" id="book-first" required placeholder="e.g. Mahesh" maxlength="60" autocomplete="given-name" />
                   </div>
                   <div class="field">
-                    <label for="book-last">Last Name *</label>
+                    <label for="book-last" data-i18n="lbl_last">Last Name *</label>
                     <input type="text" id="book-last" required placeholder="e.g. Patil" maxlength="60" autocomplete="family-name" />
                   </div>
                   <div class="field">
-                    <label for="book-mobile">10-Digit Mobile Number *</label>
+                    <label for="book-mobile" data-i18n="lbl_mobile">10-Digit Mobile Number *</label>
                     <input type="tel" id="book-mobile" required placeholder="9876543210" maxlength="15" inputmode="numeric" autocomplete="tel" />
                   </div>
                 </div>
 
                 <div class="grid-2">
                   <div class="field">
-                    <label for="book-ctype">Consultation Mode *</label>
+                    <label for="book-ctype" data-i18n="lbl_ctype">Consultation Mode *</label>
                     <select id="book-ctype" required>
-                      <option value="in_person">Hospital Visit (In-Person OPD &mdash; Chakur)</option>
-                      <option value="video_call">Video Call from Home (Online Teleconsultation)</option>
+                      <option value="in_person" data-i18n="opt_in_person">Hospital Visit (In-Person OPD &mdash; Chakur)</option>
+                      <option value="video_call" data-i18n="opt_video_call">Video Call from Home (Online Teleconsultation)</option>
                     </select>
                   </div>
                   <!-- ONLINE PAYMENT MANDATORY AT BOOKING TIME -->
                   <div class="pay-only-box">
                     <div>
-                      <div class="pay-tag">Mandatory Online Payment</div>
-                      <div class="pay-title">Pay Online &rarr; Instant SMS Confirmation</div>
-                      <div class="pay-sub">UPI / Card / NetBanking &bull; Auto-confirmed on payment</div>
+                      <div class="pay-tag" data-i18n="pay_tag">Mandatory Online Payment</div>
+                      <div class="pay-title" data-i18n="pay_title">Pay Online &rarr; Instant SMS Confirmation</div>
+                      <div class="pay-sub" data-i18n="pay_sub">UPI / Card / NetBanking &bull; Auto-confirmed on payment</div>
                     </div>
                     <div style="text-align:right;flex-shrink:0">
-                      <div style="font-size:11px;color:#64748b">Fee</div>
+                      <div style="font-size:11px;color:#64748b" data-i18n="lbl_fee">Fee</div>
                       <div id="live-fee-badge" class="pay-fee">&#8377;500</div>
                     </div>
                     <input type="hidden" id="book-payment" value="online_razorpay" />
@@ -371,20 +372,25 @@
                   </div>
 
                   <div class="field">
-                    <label for="book-message">Reason for Visit (Optional)</label>
-                    <input type="text" id="book-message" placeholder="Brief note for the doctor (optional)" maxlength="250" />
+                    <label for="book-message" data-i18n="lbl_reason">Reason for Visit (Optional)</label>
+                    <input type="text" id="book-message" data-i18n-ph="reason_ph" placeholder="Brief note for the doctor (optional)" maxlength="250" />
                   </div>
                 </div>
 
                 <label class="consent-box">
                   <input type="checkbox" id="book-consent" checked />
-                  <span>I consent to Shri R.M. Patil Multi Speciality Hospital storing my name, mobile number, and appointment details to schedule my consultation and send confirmation SMS.</span>
+                  <span data-i18n="lbl_consent">I consent to Shri R.M. Patil Multi Speciality Hospital storing my name, mobile number, and appointment details to schedule my consultation and send confirmation SMS.</span>
+                </label>
+
+                <label class="consent-box">
+                  <input type="checkbox" id="book-whatsapp" checked />
+                  <span data-i18n="lbl_wa">Also send booking confirmation and OPD queue alerts on WhatsApp (optional)</span>
                 </label>
 
                 <div id="book-error" class="hidden err-box" role="alert"></div>
 
                 <div>
-                  <button type="submit" id="book-submit-btn" class="btn-submit-gold">Proceed with Online Payment &amp; Confirm &rarr;</button>
+                  <button type="submit" id="book-submit-btn" class="btn-submit-gold" data-i18n="btn_book_sub">Proceed with Online Payment &amp; Confirm &rarr;</button>
                 </div>
               </form>
             </div>
@@ -427,22 +433,22 @@
           <div id="panel-check" class="hidden hub-body">
             <div class="form-head">
               <div>
-                <h2>Patient Login &mdash; Check Status &amp; Join Video Call</h2>
-                <p>No password to remember! Sign in using your <strong>Appointment Number</strong> as ID and your <strong>10-digit Mobile Number</strong> as password.</p>
+                <h2 data-i18n="chk_h2">Patient Login &mdash; Check Status &amp; Join Video Call</h2>
+                <p data-i18n="chk_sub">No password to remember! Sign in using your Appointment Number as ID and your 10-digit Mobile Number as password.</p>
               </div>
             </div>
 
             <form id="check-form" class="grid-3" style="align-items:end;margin-bottom:16px" novalidate>
               <div class="field">
-                <label for="check-appt-no">Appointment Number (Login ID) *</label>
+                <label for="check-appt-no" data-i18n="lbl_apptno">Appointment Number (Login ID) *</label>
                 <input type="text" id="check-appt-no" required placeholder="e.g. APT-20261128-001" maxlength="32" style="font-family:monospace;text-transform:uppercase" />
               </div>
               <div class="field">
-                <label for="check-mobile">10-Digit Mobile Number (Password) *</label>
+                <label for="check-mobile" data-i18n="lbl_regmob">10-Digit Mobile Number (Password) *</label>
                 <input type="tel" id="check-mobile" required placeholder="10-digit mobile" maxlength="15" inputmode="numeric" />
               </div>
               <div>
-                <button type="submit" id="check-submit-btn" class="btn-submit-teal">Sign In / Check Status</button>
+                <button type="submit" id="check-submit-btn" class="btn-submit-teal" data-i18n="btn_chk_sub">Sign In / Check Status</button>
               </div>
             </form>
 
@@ -469,10 +475,10 @@
 
               <div id="res-video-box" class="hidden" style="background:#ecfdf5;border:1.5px solid #10b981;border-radius:14px;padding:14px 16px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px">
                 <div>
-                  <div style="font-size:11px;font-weight:800;text-transform:uppercase;color:#047857">Online Video Consultation</div>
+                  <div style="font-size:11px;font-weight:800;text-transform:uppercase;color:#047857" data-i18n="vid_box_title">Online Video Consultation</div>
                   <div id="res-video-status" style="font-size:13.5px;font-weight:700;color:#0f172a;margin-top:2px">Waiting for Doctor to start your video call...</div>
                 </div>
-                <a id="res-video-join-btn" href="#" target="_blank" rel="noopener noreferrer" class="hidden btn-hero-gold" style="padding:10px 20px;min-height:42px;font-size:13.5px">Join Doctor Video Call &rarr;</a>
+                <a id="res-video-join-btn" href="#" target="_blank" rel="noopener noreferrer" class="hidden btn-hero-gold" style="padding:10px 20px;min-height:42px;font-size:13.5px" data-i18n="vid_join_btn">Join Doctor Video Call &rarr;</a>
               </div>
 
               <div class="no-print" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px">
@@ -489,26 +495,26 @@
     <section id="faq" class="no-print sec" style="background:#f8fafc;border-top:1px solid #e2e8f0">
       <div class="wrap">
         <div class="sec-head">
-          <span class="sec-tag">Patient Information</span>
-          <h2 class="sec-title">Frequently Asked Questions</h2>
-          <p class="sec-sub">Quick answers about booking, emergency care, online payments, and hospital facilities.</p>
+          <span class="sec-tag" data-i18n="faq_tag">Patient Information</span>
+          <h2 class="sec-title" data-i18n="faq_title">Frequently Asked Questions</h2>
+          <p class="sec-sub" data-i18n="faq_sub">Quick answers about booking, emergency care, online payments, and hospital facilities.</p>
         </div>
         <div class="faq-list">
           <details class="faq-item" open>
-            <summary>Do I need to create an account or password to book an appointment?</summary>
-            <p>No. You can book an OPD appointment directly from this page in under a minute. Once confirmed by our server, you receive a unique Appointment Number (e.g. <code>APT-YYYYMMDD-NNN</code>) and SMS confirmation.</p>
+            <summary data-i18n="faq1_q">Do I need to create an account or password to book an appointment?</summary>
+            <p data-i18n="faq1_a">No. You can book an OPD appointment directly from this page in under a minute. Once confirmed by our server, you receive a unique Appointment Number (e.g. APT-YYYYMMDD-NNN) and SMS confirmation.</p>
           </details>
           <details class="faq-item">
-            <summary>How can I check my appointment status from home?</summary>
-            <p>Open the <strong>Check Appointment from Home</strong> tab above and enter both your Appointment Number and your registered 10-digit mobile number. For your privacy, both details must match and medical notes are never shown publicly.</p>
+            <summary data-i18n="faq2_q">How can I check my appointment status from home?</summary>
+            <p data-i18n="faq2_a">Open the Check Appointment from Home tab above and enter both your Appointment Number and your registered 10-digit mobile number. For your privacy, both details must match and medical notes are never shown publicly.</p>
           </details>
           <details class="faq-item">
-            <summary>What should I do in a medical emergency or road accident?</summary>
-            <p><strong>Do not wait to fill out an online form for emergencies.</strong> Call our 24&times;7 Emergency &amp; Trauma Helpline immediately at <a href="tel:02381299133" style="color:#00768A;font-weight:700">02381-299133</a> or <a href="tel:+919421762599" style="color:#00768A;font-weight:700">94217 62599</a>, or come directly to Manu-Madhav Plaza, Near Old Bus Stand, Chakur.</p>
+            <summary data-i18n="faq3_q">What should I do in a medical emergency or road accident?</summary>
+            <p><strong data-i18n="faq3_a">Do not wait to fill out an online form for emergencies.</strong> <span data-i18n="faq3_b">Call our 24&times;7 Emergency &amp; Trauma Helpline immediately at</span> <a href="tel:02381299133" style="color:#00768A;font-weight:700">02381-299133</a> or <a href="tel:+919421762599" style="color:#00768A;font-weight:700">94217 62599</a>.</p>
           </details>
           <details class="faq-item">
-            <summary>How do online consultation payments and cancellations work?</summary>
-            <p>Online OPD bookings use secure online payment (UPI / Card / NetBanking). If you need to cancel at least 2 hours before your slot or if a doctor is called into an emergency trauma procedure, call our reception desk for a free reschedule or refund within 5&ndash;7 working days.</p>
+            <summary data-i18n="faq4_q">How do online consultation payments and cancellations work?</summary>
+            <p data-i18n="faq4_a">Online OPD bookings use secure online payment (UPI / Card / NetBanking). If you need to cancel at least 2 hours before your slot or if a doctor is called into an emergency trauma procedure, call our reception desk for a free reschedule or refund within 5&ndash;7 working days.</p>
           </details>
         </div>
       </div>
@@ -519,16 +525,15 @@
       <div class="wrap">
         <div class="loc-box">
           <div>
-            <span class="sec-tag">Location &amp; Facilities</span>
-            <h2 style="margin:10px 0 8px;font-size:clamp(1.4rem,3vw,1.85rem);font-weight:900;color:#0f172a">Shri R.M. Patil Multi Speciality Hospital, Chakur</h2>
-            <p style="margin:0;font-size:14px;color:#475569;line-height:1.6">
-              Manu-Madhav Plaza, SBI Bank Building,<br />
-              Near Old Bus Stand, Chakur, Dist. Latur, Maharashtra
+            <span class="sec-tag" data-i18n="loc_tag">Location &amp; Facilities</span>
+            <h2 style="margin:10px 0 8px;font-size:clamp(1.4rem,3vw,1.85rem);font-weight:900;color:#0f172a" data-i18n="loc_title">Shri R.M. Patil Multi Speciality Hospital, Chakur</h2>
+            <p style="margin:0;font-size:14px;color:#475569;line-height:1.6" data-i18n="loc_addr">
+              Manu-Madhav Plaza, SBI Bank Building, Near Old Bus Stand, Chakur, Dist. Latur, Maharashtra
             </p>
 
             <div class="contact-mini" style="grid-template-columns:1fr">
               <div class="mini-card">
-                <div style="font-size:11px;font-weight:800;text-transform:uppercase;color:#E86A33">24&times;7 Emergency &amp; Reception</div>
+                <div style="font-size:11px;font-weight:800;text-transform:uppercase;color:#E86A33" data-i18n="loc_emg">24&times;7 Emergency &amp; Reception</div>
                 <div style="margin-top:6px;font-size:14px;font-weight:800;color:#0f172a">
                   <div><a href="tel:02381299133">02381-299133</a></div>
                   <div><a href="tel:+919421762599">94217 62599</a></div>
@@ -537,9 +542,9 @@
             </div>
 
             <div class="pill-bar-grid">
-              <button type="button" id="cta-book-pill" class="action-pill tile-gold"><span>Book Appointment</span><span>&rarr;</span></button>
-              <button type="button" id="cta-check-pill" class="action-pill tile-rose"><span>Check Appointment</span><span>&rarr;</span></button>
-              <a href="https://www.google.com/maps/search/?api=1&amp;query=Shri+R.M.+Patil+Multi+Speciality+Hospital+Manu+Madhav+Plaza+Chakur+Latur+Maharashtra" target="_blank" rel="noopener noreferrer" class="action-pill tile-sky" style="grid-column:1/-1"><span>Get Directions on Google Maps (Chakur, Latur)</span><span>&rarr;</span></a>
+              <button type="button" id="cta-book-pill" class="action-pill tile-gold"><span data-i18n="nav_book">Book Appointment</span><span>&rarr;</span></button>
+              <button type="button" id="cta-check-pill" class="action-pill tile-rose"><span data-i18n="nav_check">Check Appointment</span><span>&rarr;</span></button>
+              <a href="https://www.google.com/maps/search/?api=1&amp;query=Shri+R.M.+Patil+Multi+Speciality+Hospital+Manu+Madhav+Plaza+Chakur+Latur+Maharashtra" target="_blank" rel="noopener noreferrer" class="action-pill tile-sky" style="grid-column:1/-1"><span data-i18n="loc_maps">Get Directions on Google Maps (Chakur, Latur)</span><span>&rarr;</span></a>
             </div>
           </div>
 
@@ -560,37 +565,37 @@
       <div class="footer-grid">
         <div>
           <div style="font-weight:800;color:#fff;font-size:15.5px;margin-bottom:8px">Shri R.M. Patil Hospital</div>
-          <p style="margin:0;color:#94a3b8;line-height:1.6">
+          <p style="margin:0;color:#94a3b8;line-height:1.6" data-i18n="ft_addr">
             Multi Speciality Hospital &amp; Trauma Care, Manu-Madhav Plaza, SBI Bank Building, Near Old Bus Stand, Chakur, Dist. Latur, Maharashtra.
           </p>
           <div style="margin-top:8px;color:#5eead4;font-weight:700">Emergency: 02381-299133 | 94217 62599</div>
         </div>
 
         <div>
-          <div class="footer-h">Our Services</div>
+          <div class="footer-h" data-i18n="ft_services">Our Services</div>
           <ul class="footer-ul">
-            <li><a href="#specialties">Orthopaedics &amp; Trauma</a></li>
-            <li><a href="#specialties">Obstetrics &amp; Gynaecology</a></li>
-            <li><a href="#specialties">Dental Surgery</a></li>
-            <li><a href="#specialties">General Medicine</a></li>
+            <li><a href="#specialties" data-i18n="c1_h">Orthopaedics &amp; Trauma</a></li>
+            <li><a href="#specialties" data-i18n="c2_h">Obstetrics &amp; Gynaecology</a></li>
+            <li><a href="#specialties" data-i18n="c3_h">Dental Surgery</a></li>
+            <li><a href="#specialties" data-i18n="c4_h">General Medicine</a></li>
           </ul>
         </div>
 
         <div>
-          <div class="footer-h">Patient Support</div>
+          <div class="footer-h" data-i18n="ft_support">Patient Support</div>
           <ul class="footer-ul">
-            <li><a href="#doctors">Our Specialist Doctors</a></li>
-            <li><a href="#why-choose-us">Why Choose Us</a></li>
-            <li><a href="#appointment-hub">Book Appointment</a></li>
-            <li><button type="button" id="open-privacy-btn" style="text-decoration:underline">Privacy Notice</button></li>
-            <li><button type="button" id="open-refund-btn" style="text-decoration:underline">Refund &amp; Cancellation Policy</button></li>
-            <li><button type="button" id="open-terms-btn" style="text-decoration:underline">Terms &amp; Conditions</button></li>
+            <li><a href="#doctors" data-i18n="tile_doc_h">Our Specialist Doctors</a></li>
+            <li><a href="#why-choose-us" data-i18n="nav_why">Why Choose Us</a></li>
+            <li><a href="#appointment-hub" data-i18n="nav_book">Book Appointment</a></li>
+            <li><button type="button" id="open-privacy-btn" style="text-decoration:underline" data-i18n="ft_privacy">Privacy Notice</button></li>
+            <li><button type="button" id="open-refund-btn" style="text-decoration:underline" data-i18n="ft_refund">Refund &amp; Cancellation Policy</button></li>
+            <li><button type="button" id="open-terms-btn" style="text-decoration:underline" data-i18n="ft_terms">Terms &amp; Conditions</button></li>
           </ul>
         </div>
 
         <div style="display:flex;flex-direction:column;justify-content:space-between;gap:14px">
           <div>
-            <a href="#top" class="top-btn">Back to Top &uarr;</a>
+            <a href="#top" class="top-btn" data-i18n="ft_top">Back to Top &uarr;</a>
           </div>
         </div>
       </div>
@@ -603,8 +608,8 @@
 
   <!-- Mobile-Only Sticky Quick-Action Bar -->
   <div class="no-print mob-sticky-bar">
-    <a href="tel:02381299133" class="mob-bar-call">Call 24&times;7</a>
-    <button type="button" id="mob-sticky-book" class="mob-bar-book">Book Appointment &rarr;</button>
+    <a href="tel:02381299133" class="mob-bar-call" data-i18n="mob_call">Call 24&times;7</a>
+    <button type="button" id="mob-sticky-book" class="mob-bar-book" data-i18n="mob_book">Book Appointment &rarr;</button>
   </div>
 
   <!-- Public Privacy Notice Modal -->

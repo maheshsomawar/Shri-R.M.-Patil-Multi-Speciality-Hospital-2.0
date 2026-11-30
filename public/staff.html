@@ -108,6 +108,12 @@
     .cmd-list{max-height:280px;overflow-y:auto;padding:8px}
     .cmd-item{display:block;width:100%;text-align:left;padding:10px 12px;border:0;border-radius:10px;background:transparent;font-size:13.5px;font-weight:600;color:#1e293b;cursor:pointer}
     .cmd-item:hover{background:#f0fdfa;color:#00768A}
+    .chip{padding:6px 12px;border-radius:999px;border:1px solid #cbd5e1;background:#f8fafc;color:#0f172a;font-size:12px;font-weight:600;cursor:pointer}
+    .chip:hover{background:#f0fdfa;border-color:#00768A;color:#00768A}
+    #toast-container{position:fixed;bottom:18px;right:18px;z-index:95;display:flex;flex-direction:column;gap:8px;max-width:360px}
+    .toast{border-radius:12px;padding:11px 14px;font-size:12.5px;font-weight:700;color:#fff;background:#00768A;box-shadow:0 10px 25px rgba(0,0,0,.22)}
+    .toast.red{background:#dc2626}
+    .toast.amber{background:#b45309}
 
     @media(min-width:640px){
       .kpi-grid{grid-template-columns:repeat(2,1fr)}
@@ -123,6 +129,7 @@
   </style>
 </head>
 <body>
+  <div id="toast-container" role="status" aria-live="polite"></div>
 
   <!-- VIEW 1: CENTRALIZED DOCTOR & STAFF SIGN-IN (NO ROLE DROPDOWN — BACKEND ASSIGNS ROLE) -->
   <div id="portal-login-card" class="login-wrap">
@@ -398,6 +405,41 @@
     </div>
   </div>
 
+  <!-- Send SMS / WhatsApp Notification Modal -->
+  <div id="notify-modal" class="hidden modal-bg">
+    <div class="modal-box" style="padding:22px">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:10px">
+        <div>
+          <h3 id="notify-title" style="margin:0;font-size:17px;font-weight:800;color:#0B1242">Send Patient Notification</h3>
+          <p id="notify-meta" style="margin:3px 0 0;font-size:12px;color:#64748b"></p>
+        </div>
+        <button type="button" id="notify-close" class="btn-out">X</button>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px">
+        <button type="button" class="chip tpl-btn"
+          data-tpl="Doctor is ready for your consultation. Please proceed to the OPD counter.">OPD Ready</button>
+        <button type="button" class="chip tpl-btn"
+          data-tpl="Please bring previous prescriptions, imaging, or X-rays for review.">Bring Records</button>
+      </div>
+      <form id="notify-form">
+        <div class="fld">
+          <label for="notify-channel">Delivery Channel</label>
+          <select id="notify-channel" class="sel">
+            <option value="sms">SMS Only</option>
+            <option value="whatsapp">WhatsApp Only</option>
+            <option value="both">SMS + WhatsApp</option>
+          </select>
+        </div>
+        <div class="fld"><textarea id="notify-input" class="txt" rows="3" maxlength="260" required
+            placeholder="Enter patient SMS / WhatsApp message..."></textarea></div>
+        <div style="display:flex;justify-content:flex-end;gap:8px">
+          <button type="button" id="notify-cancel" class="btn-out">Cancel</button>
+          <button type="submit" class="btn-teal">Send Alert</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <script>
     (function () {
       'use strict';
@@ -405,9 +447,20 @@
       var currentUser = null;
       var allAppts = [];
       var pendingAction = null;
+      var notifyApptId = null;
 
       function esc(s) {
         return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+      }
+
+      function toast(msg, tone) {
+        var box = document.getElementById('toast-container');
+        if (!box) return;
+        var el = document.createElement('div');
+        el.className = 'toast' + (tone === 'red' ? ' red' : (tone === 'amber' ? ' amber' : ''));
+        el.textContent = msg;
+        box.appendChild(el);
+        setTimeout(function () { el.remove(); }, 3600);
       }
 
       var loginCard = document.getElementById('portal-login-card');
@@ -565,9 +618,10 @@
             actions += ' <button type="button" class="btn-out end-video-btn" data-id="' + esc(a.id) + '">End Video</button>';
           }
           if (role === 'admin' || role === 'doctor' || role === 'receptionist') {
+            actions += ' <button type="button" class="btn-out sms-btn" data-id="' + esc(a.id) + '">SMS / WA</button>';
             actions += ' <button type="button" class="btn-red cancel-appt-btn" data-id="' + esc(a.id) + '" data-no="' + esc(a.appointment_number) + '">Cancel</button>';
           }
-          return '<tr><td><strong>' + esc(a.appointment_number) + '</strong>' + vidBadge + '</td><td>' + esc((a.first_name || '') + ' ' + (a.last_name || '')) + '</td><td>' + esc(a.department) + '</td><td>' + esc(a.appointment_date) + (a.slot_time ? ' ' + esc(a.slot_time) : '') + '</td><td><span class="badge ' + cls + '">' + esc(s) + '</span></td><td>' + actions + '</td></tr>';
+          return '<tr><td><strong>' + esc(a.appointment_number) + '</strong>' + vidBadge + '</td><td>' + esc((a.first_name || '') + ' ' + (a.last_name || '')) + '</td><td>' + esc(a.department) + '</td><td>' + esc(a.appointment_date) + (a.slot_time ? ' ' + esc(a.slot_time) : '') + '</td><td><span class="badge ' + cls + '">' + esc(s) + '</span></td><td><div style="display:flex;flex-wrap:wrap;gap:5px">' + actions + '</div></td></tr>';
         }).join('');
 
         tbody.querySelectorAll('.start-video-btn').forEach(function (btn) {
@@ -579,6 +633,7 @@
             }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (res) {
               if (res.ok && res.d.video && res.d.video.video_join_url) {
                 window.open(res.d.video.video_join_url, '_blank', 'noopener,noreferrer');
+                toast('Video consultation room started!');
                 loadRoleData();
               } else {
                 askConfirm('Cannot Start Video Call', (res.d && res.d.error) || 'Online payment must be PAID before starting.', function () {});
@@ -592,7 +647,20 @@
             fetch('/api/doctor/video/' + encodeURIComponent(id) + '/end', {
               method: 'POST',
               headers: { 'X-CSRF-Token': csrfToken }
-            }).then(loadRoleData);
+            }).then(function () { toast('Video consultation room ended & link revoked.'); loadRoleData(); });
+          });
+        });
+        tbody.querySelectorAll('.sms-btn').forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            var id = Number(btn.getAttribute('data-id'));
+            var a = allAppts.find(function (x) { return x.id === id; });
+            if (!a) return;
+            notifyApptId = id;
+            document.getElementById('notify-title').textContent = 'SMS / WhatsApp ' + (a.first_name || '') + ' ' + (a.last_name || '');
+            document.getElementById('notify-meta').textContent = (a.appointment_number || '') + (a.mobile ? ' \u00b7 +91 ' + a.mobile : '');
+            document.getElementById('notify-channel').value = 'sms';
+            document.getElementById('notify-input').value = '';
+            document.getElementById('notify-modal').classList.remove('hidden');
           });
         });
         tbody.querySelectorAll('.cancel-appt-btn').forEach(function (btn) {
@@ -628,6 +696,26 @@
         document.getElementById('confirm-modal').classList.add('hidden');
         if (pendingAction) pendingAction();
         pendingAction = null;
+      });
+
+      document.getElementById('notify-close').addEventListener('click', function () { document.getElementById('notify-modal').classList.add('hidden'); });
+      document.getElementById('notify-cancel').addEventListener('click', function () { document.getElementById('notify-modal').classList.add('hidden'); });
+      document.querySelectorAll('.tpl-btn').forEach(function (b) {
+        b.addEventListener('click', function () { document.getElementById('notify-input').value = b.getAttribute('data-tpl'); });
+      });
+      document.getElementById('notify-form').addEventListener('submit', function (e) {
+        e.preventDefault();
+        if (!notifyApptId) return;
+        var ch = document.getElementById('notify-channel').value || 'sms';
+        fetch('/api/staff/appointments/' + encodeURIComponent(notifyApptId) + '/notify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+          body: JSON.stringify({ message: document.getElementById('notify-input').value.trim(), channel: ch })
+        }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (res) {
+          document.getElementById('notify-modal').classList.add('hidden');
+          if (res.ok) toast('Patient notification dispatched (' + ch.toUpperCase() + ')!');
+          else toast((res.d && res.d.error) || 'Notification failed', 'red');
+        });
       });
 
       function loadRoleData() {
@@ -770,7 +858,7 @@
       cmdModal.addEventListener('click', function (e) { if (e.target === cmdModal) cmdModal.classList.add('hidden'); });
       document.addEventListener('keydown', function (e) {
         if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openCmd(); }
-        else if (e.key === 'Escape') { cmdModal.classList.add('hidden'); document.getElementById('confirm-modal').classList.add('hidden'); toggleSidebar(true); }
+        else if (e.key === 'Escape') { cmdModal.classList.add('hidden'); document.getElementById('confirm-modal').classList.add('hidden'); document.getElementById('notify-modal').classList.add('hidden'); toggleSidebar(true); }
       });
 
       document.getElementById('refresh-btn').addEventListener('click', loadRoleData);

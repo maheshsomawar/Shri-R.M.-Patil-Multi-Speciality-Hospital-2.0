@@ -254,3 +254,5 @@ a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,su
   html{scroll-behavior:auto!important}
   *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
 }
+.lang-pill{display:inline-flex;align-items:center;justify-content:center;gap:4px;padding:6px 11px;border-radius:999px;border:1px solid #99f6e4;background:#f0fdfa;color:#005B6B;font-size:12px;font-weight:800;cursor:pointer;min-height:38px;white-space:nowrap;transition:background .15s,color .15s}
+.lang-pill:hover{background:#00768A;color:#fff;border-color:#00768A}

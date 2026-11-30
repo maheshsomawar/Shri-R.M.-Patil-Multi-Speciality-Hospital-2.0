@@ -1,6 +1,138 @@
 (function () {
   'use strict';
 
+  var currentLang = 'en';
+  var MR_DICT = {
+    pill_emerg: 'तातडीची सेवा २४×७',
+    pill_help: 'हेल्पलाईन',
+    nav_services: 'सेवा',
+    nav_doctors: 'डॉक्टर',
+    nav_why: 'आम्हाला का निवडावे',
+    nav_check: 'अपॉइंटमेंट तपासा',
+    nav_contact: 'संपर्क',
+    nav_book: 'अपॉइंटमेंट बुक करा',
+    mob_book: 'अपॉइंटमेंट बुक करा →',
+    mob_call: '२४×७ कॉल करा',
+    hero_badge: 'मल्टिस्पेशालिटी व ट्रॉमा केअर',
+    hero_desc: 'चाकूर व लातूर जिल्ह्यासाठी विश्वसनीय मल्टिस्पेशालिटी हॉस्पिटल — २४×७ नॉर्मल डिलिव्हरी, सिझेरियन, हाडांची शस्त्रक्रिया, दंतचिकित्सा व जनरल मेडिसीन सेवा.',
+    hero_call: 'आता कॉल करा',
+    stat_emerg: 'तातडीची सेवा',
+    stat_ded: 'समर्पित उपचार',
+    stat_docs: 'तज्ञ डॉक्टर',
+    stat_trust: 'रुग्णांचा विश्वास',
+    tile_book_p: 'ऑनलाइन पेमेंटसह त्वरित ओपीडी बुकिंग',
+    tile_doc_h: 'आमचे तज्ञ डॉक्टर',
+    tile_doc_p: 'आमच्या ४ अनुभवी डॉक्टरांची माहिती पहा',
+    tile_chk_p: 'घरबसल्या अपॉइंटमेंट व टोकन तपासा',
+    tile_emg_h: '२४×७ तातडीची सेवा',
+    tile_emg_p: 'तात्काळ ट्रॉमा व अपघात हेल्पलाईन',
+    spec_tag: 'विभाग व सुविधा',
+    spec_title: 'आमचे प्रमुख वैद्यकीय विभाग',
+    spec_sub: 'तज्ञ डॉक्टरांचा सल्ला, सुरक्षित प्रसूतीगृह, २४×७ ट्रॉमा उपचार आणि घरबसल्या ऑनलाइन व्हिडिओ सल्ला.',
+    c1_h: 'अस्थिरोग व ट्रॉमा केअर',
+    c1_p: 'फ्रॅक्चर उपचार, सांधेदुखी, हाडांची शस्त्रक्रिया आणि २४×७ अपघात तातडीची सेवा.',
+    c2_h: 'प्रसूती व स्त्रीरोग विभाग',
+    c2_p: 'संपूर्ण प्रसूती काळजी, २४×७ नॉर्मल डिलिव्हरी, सिझेरियन व स्त्रीरोग उपचार.',
+    c3_h: 'दंतचिकित्सा व शस्त्रक्रिया',
+    c3_p: 'वेदनारहित दातांचे उपचार, रूट कॅनाल, स्केलिंग आणि मौखिक आरोग्य सेवा.',
+    c4_h: 'जनरल मेडिसीन',
+    c4_p: 'ताप, संसर्ग, मधुमेह, रक्तदाब व दैनंदिन आजारांवर तज्ञ फिजिशियन उपचार.',
+    c5_h: '२४×७ अपघात व तातडीची सेवा',
+    c5_p: 'दिवसरात्र त्वरित अपघात उपचार व स्थिरीकरण सेवा (०२३८१-२९९१३३).',
+    why_title: 'श्री आर.एम. पाटील हॉस्पिटल का निवडावे?',
+    why_sub: 'अनुभवी तज्ञ डॉक्टर, २४×७ ट्रॉमा सज्जता, घरबसल्या व्हिडिओ सल्ला आणि लॉगिनशिवाय सोपी ऑनलाइन अपॉइंटमेंट बुकिंग.',
+    why_s1: 'तातडीची व ट्रॉमा सेवा',
+    why_s4_v: 'लॉगिन नाही',
+    why_s4_k: 'त्वरित पुष्टीकरण',
+    why_box_h: 'रुग्ण-प्रथम हॉस्पिटल मानके',
+    why_l1: 'नोंदणीकृत तज्ञ उपचार: अस्थिरोग, स्त्रीरोग, दंत व जनरल फिजिशियन डॉक्टरांचा थेट सल्ला.',
+    why_l2: 'पारदर्शक ऑनलाइन बुकिंग: उपलब्ध वेळ निवडा, सुरक्षित ऑनलाइन पेमेंट करा आणि त्वरित एसएमएस मिळवा.',
+    why_l3: 'गोपनीयता-सुरक्षित तपासणी: अपॉइंटमेंट क्रमांक व मोबाईल क्रमांकाद्वारे घरबसल्या स्थिती पहा.',
+    doc_tag: 'अनुभवी वैद्यकीय टीम',
+    doc_title: 'आमचे तज्ञ डॉक्टर',
+    doc_sub: 'ओपीडी अपॉइंटमेंट बुक करण्यासाठी खालीलपैकी डॉक्टर निवडा.',
+    doc_all_depts: 'सर्व विभाग',
+    tab_check: 'अपॉइंटमेंट / व्हिडिओ सल्ला तपासा',
+    book_h2: 'ओपीडी अपॉइंटमेंट बुक करा',
+    book_sub: 'खाते किंवा पासवर्डशिवाय त्वरित नोंदणी.',
+    online_pill: 'फक्त ऑनलाइन पेमेंट (UPI / कार्ड / नेटबँकिंग)',
+    lbl_dept: 'विभाग व डॉक्टर निवडा *',
+    lbl_date: 'अपॉइंटमेंट तारीख *',
+    lbl_slot: 'उपलब्ध वेळ *',
+    lbl_first: 'पहिले नाव *',
+    lbl_last: 'आडनाव *',
+    lbl_mobile: '१०-अंकी मोबाईल क्रमांक *',
+    pay_tag: 'अनिवार्य ऑनलाइन पेमेंट',
+    pay_title: 'ऑनलाइन पेमेंट → त्वरित एसएमएस पुष्टीकरण',
+    pay_sub: 'UPI / कार्ड / नेटबँकिंग • पेमेंटनंतर त्वरित पुष्टी',
+    lbl_fee: 'फी',
+    lbl_reason: 'भेटीचे कारण (ऐच्छिक)',
+    lbl_ctype: 'तपासणीचा प्रकार *',
+    opt_in_person: 'हॉस्पिटल भेट (ओपीडी — चाकूर)',
+    opt_video_call: 'घरबसल्या व्हिडिओ कॉल (ऑनलाइन सल्ला)',
+    vid_box_title: 'ऑनलाइन व्हिडिओ सल्ला',
+    vid_join_btn: 'डॉक्टरांच्या व्हिडिओ कॉलमध्ये सहभागी व्हा →',
+    lbl_consent: 'अपॉइंटमेंट निश्चित करण्यासाठी व पुष्टीकरण एसएमएस पाठवण्यासाठी श्री आर.एम. पाटील हॉस्पिटलकडे माझे नाव व मोबाईल क्रमांक साठवण्यास माझी संमती आहे.',
+    lbl_wa: 'WhatsApp वरही अपॉइंटमेंट व ओपीडी क्रमांक अपडेट मिळवा (ऐच्छिक)',
+    btn_book_sub: 'ऑनलाइन पेमेंटसह अपॉइंटमेंट निश्चित करा →',
+    chk_h2: 'रुग्ण लॉगिन — स्थिती तपासा व व्हिडिओ कॉलमध्ये सहभागी व्हा',
+    chk_sub: 'पासवर्ड लक्षात ठेवण्याची गरज नाही! तुमचा अपॉइंटमेंट क्रमांक (Login ID) आणि नोंदणीकृत १०-अंकी मोबाईल क्रमांक वापरून लॉगिन करा.',
+    lbl_apptno: 'अपॉइंटमेंट क्रमांक (Login ID) *',
+    lbl_regmob: '१०-अंकी मोबाईल क्रमांक (Password) *',
+    btn_chk_sub: 'लॉगिन / स्थिती तपासा',
+    faq_tag: 'रुग्ण माहिती',
+    faq_title: 'नेहमी विचारले जाणारे प्रश्न (FAQ)',
+    faq_sub: 'बुकिंग, तातडीची सेवा, ऑनलाइन पेमेंट आणि हॉस्पिटल सुविधांबद्दल थोडक्यात उत्तरे.',
+    faq1_q: 'अपॉइंटमेंट बुक करण्यासाठी खाते किंवा पासवर्ड तयार करावा लागतो का?',
+    faq1_a: 'नाही. तुम्ही या पेजवरून एका मिनिटात थेट ओपीडी अपॉइंटमेंट बुक करू शकता. बुकिंग झाल्यावर तुम्हाला अपॉइंटमेंट क्रमांक (APT-YYYYMMDD-NNN) आणि एसएमएस मिळतो.',
+    faq2_q: 'घरबसल्या माझी अपॉइंटमेंट स्थिती कशी तपासायची?',
+    faq2_a: 'वरील "अपॉइंटमेंट / व्हिडिओ सल्ला तपासा" टॅबवर जाऊन तुमचा अपॉइंटमेंट क्रमांक आणि नोंदणीकृत १०-अंकी मोबाईल क्रमांक भरा. गोपनीयतेसाठी क्लिनिकल नोंदी सार्वजनिकरित्या दाखवल्या जात नाहीत.',
+    faq3_q: 'वैद्यकीय आणीबाणी किंवा अपघातात काय करावे?',
+    faq3_a: 'तातडीच्या परिस्थितीत ऑनलाइन फॉर्म भरत बसू नका.',
+    faq3_b: 'लगेच आमच्या २४×७ इमर्जन्सी हेल्पलाईनवर कॉल करा:',
+    faq4_q: 'ऑनलाइन फी व अपॉइंटमेंट रद्द करण्याचे नियम काय आहेत?',
+    faq4_a: 'वेळेच्या किमान २ तास आधी अपॉइंटमेंट रद्द केल्यास किंवा डॉक्टर इमर्जन्सी शस्त्रक्रियेत असल्यास विनामूल्य वेळ बदलून मिळेल किंवा ५-७ कामकाजाच्या दिवसांत संपूर्ण परतावा (Refund) मिळेल.',
+    loc_tag: 'पत्ता व सुविधा',
+    loc_title: 'श्री आर.एम. पाटील मल्टिस्पेशालिटी हॉस्पिटल, चाकूर',
+    loc_addr: 'मनु-माधव प्लाझा, एसबीआय बँक इमारत, जुन्या बस स्टँडजवळ, चाकूर, जि. लातूर, महाराष्ट्र',
+    ft_addr: 'मल्टिस्पेशालिटी हॉस्पिटल व ट्रॉमा केअर, मनु-माधव प्लाझा, एसबीआय बँक इमारत, जुन्या बस स्टँडजवळ, चाकूर, जि. लातूर, महाराष्ट्र.',
+    loc_emg: '२४×७ इमर्जन्सी व रिसेप्शन',
+    loc_maps: 'Google Maps वर दिशा पहा (चाकूर, लातूर)',
+    ft_services: 'आमच्या सेवा',
+    ft_support: 'रुग्ण सहाय्य',
+    ft_privacy: 'गोपनीयता सूचना',
+    ft_refund: 'परतावा व रद्दीकरण धोरण',
+    ft_terms: 'नियम व अटी',
+    ft_top: 'वर जा ↑'
+  };
+  var MR_PH = {
+    doc_search_ph: 'डॉक्टरांचे नाव, पदवी किंवा विभागाने शोधा...',
+    reason_ph: 'डॉक्टरांसाठी थोडक्यात नोंद (ऐच्छिक)'
+  };
+  function applyLanguage(lang) {
+    currentLang = lang === 'mr' ? 'mr' : 'en';
+    document.documentElement.lang = currentLang === 'mr' ? 'mr' : 'en';
+    try { localStorage.setItem('rmp_lang', currentLang); } catch (e) {}
+    document.querySelectorAll('[data-i18n]').forEach(function (el) {
+      var k = el.getAttribute('data-i18n');
+      if (!el.hasAttribute('data-orig-i18n')) el.setAttribute('data-orig-i18n', el.textContent);
+      if (currentLang === 'mr' && MR_DICT[k]) el.textContent = MR_DICT[k];
+      else if (currentLang === 'en') el.textContent = el.getAttribute('data-orig-i18n');
+    });
+    document.querySelectorAll('[data-i18n-ph]').forEach(function (el) {
+      var k = el.getAttribute('data-i18n-ph');
+      if (!el.hasAttribute('data-orig-ph')) el.setAttribute('data-orig-ph', el.getAttribute('placeholder') || '');
+      if (currentLang === 'mr' && MR_PH[k]) el.setAttribute('placeholder', MR_PH[k]);
+      else if (currentLang === 'en') el.setAttribute('placeholder', el.getAttribute('data-orig-ph'));
+    });
+    var tBtn = document.getElementById('lang-toggle-btn');
+    if (tBtn) {
+      tBtn.textContent = currentLang === 'mr' ? 'English' : '\u092e\u0930\u093e\u0920\u0940';
+      tBtn.setAttribute('aria-pressed', currentLang === 'mr' ? 'true' : 'false');
+    }
+    if (typeof filterDoctors === 'function') filterDoctors();
+  }
+
   var VERIFIED_DOCTORS = [
     { username: 'dr_rohan', full_name: 'Dr. Rohan Patil', specialization: 'Consultant Orthopaedician', qualification: 'MBBS, MD, D.Ortho, DNB (Ortho)', reg_no: '2008/10/3539', consultation_fee_inr: 500, department: 'Orthopaedics — Dr. Rohan Patil' },
     { username: 'dr_rahul', full_name: 'Dr. Rahul Patil', specialization: 'Consultant Obgy Specialist', qualification: 'MBBS, DGO, DNB (Obs & Gyn)', reg_no: '2022/12/9582', consultation_fee_inr: 500, department: 'Obstetrics & Gynaecology — Dr. Rahul Patil' },
@@ -94,6 +226,11 @@
 
   var refundModal = document.getElementById('refund-modal');
   var termsModal = document.getElementById('terms-modal');
+  if (privacyModal) {
+    document.getElementById('open-privacy-btn').addEventListener('click', function () { privacyModal.classList.remove('hidden'); });
+    document.getElementById('close-privacy-modal').addEventListener('click', function () { privacyModal.classList.add('hidden'); });
+    document.getElementById('ok-privacy-modal').addEventListener('click', function () { privacyModal.classList.add('hidden'); });
+  }
   if (refundModal) {
     document.getElementById('open-refund-btn').addEventListener('click', function () { refundModal.classList.remove('hidden'); });
     document.getElementById('close-refund-modal').addEventListener('click', function () { refundModal.classList.add('hidden'); });
@@ -165,7 +302,8 @@
     var q = (document.getElementById('doctor-search') ? document.getElementById('doctor-search').value : '').trim().toLowerCase();
     var dept = (document.getElementById('doctor-dept-filter') ? document.getElementById('doctor-dept-filter').value : '').trim().toLowerCase();
     var filtered = loadedDoctors.filter(function (doc) {
-      var hay = ((doc.full_name || '') + ' ' + (doc.specialization || doc.specialty || '') + ' ' + (doc.qualification || '') + ' ' + (doc.department || '')).toLowerCase();
+      var mappedDept = Object.keys(DEPT_TO_USER).find(function (k) { return DEPT_TO_USER[k] === doc.username; }) || '';
+      var hay = ((doc.full_name || '') + ' ' + (doc.specialization || doc.specialty || '') + ' ' + (doc.qualification || '') + ' ' + (doc.department || '') + ' ' + (doc.department_name || '') + ' ' + (doc.department_code || '') + ' ' + mappedDept).toLowerCase();
       if (dept && hay.indexOf(dept) === -1) return false;
       if (q && hay.indexOf(q) === -1) return false;
       return true;
@@ -185,11 +323,14 @@
 
   function renderDoctors(doctorsList) {
     var grid = document.getElementById('doctors-grid');
-    if (!doctorsList.length) { grid.innerHTML = '<div style="grid-column:1/-1;text-align:center;padding:24px;color:#64748b;font-size:14px">No matching doctors found. Try clearing your search filter.</div>'; return; }
+    var isMr = currentLang === 'mr';
+    if (!doctorsList.length) { grid.innerHTML = '<div style="grid-column:1/-1;text-align:center;padding:24px;color:#64748b;font-size:14px">' + (isMr ? '\u092f\u094b\u0917\u094d\u092f \u0921\u0949\u0915\u094d\u091f\u0930 \u0938\u093e\u092a\u0921\u0932\u0947 \u0928\u093e\u0939\u0940\u0924. \u0915\u0943\u092a\u092f\u093e \u0936\u094b\u0927 \u092c\u0926\u0932\u093e.' : 'No matching doctors found. Try clearing your search filter.') + '</div>'; return; }
     grid.innerHTML = doctorsList.map(function (doc) {
       var deptVal = doc.department || Object.keys(DEPT_TO_USER).find(function (k) { return DEPT_TO_USER[k] === doc.username; }) || '';
       var initials = (doc.full_name || 'DR').replace(/^Dr\.\s*/i, '').split(/\s+/).map(function (w) { return w[0]; }).join('').slice(0, 2).toUpperCase();
-      return '<div class="doc-card"><div><div class="doc-top"><div class="doc-ava">' + esc(initials) + '</div><div><h3 class="doc-name">' + esc(doc.full_name) + '</h3><div class="doc-spec">' + esc(doc.specialization || doc.specialty || '') + '</div></div></div><p class="doc-qual">' + esc(doc.qualification) + '</p><div class="doc-meta"><span>Reg: ' + esc(doc.reg_no || doc.registration_no || '') + '</span><span class="doc-fee">&#8377;' + esc(doc.consultation_fee_inr || doc.consultation_fee || 0) + '</span></div></div><button type="button" data-book-dept="' + esc(deptVal) + '" class="doc-btn">Book with ' + esc(doc.full_name) + '</button></div>';
+      var regLabel = isMr ? '\u0928\u094b\u0902\u0926\u0923\u0940: ' : 'Reg: ';
+      var bookLabel = isMr ? (esc(doc.full_name) + ' \u0938\u094b\u092c\u0924 \u092c\u0941\u0915 \u0915\u0930\u093e') : ('Book with ' + esc(doc.full_name));
+      return '<div class="doc-card"><div><div class="doc-top"><div class="doc-ava">' + esc(initials) + '</div><div><h3 class="doc-name">' + esc(doc.full_name) + '</h3><div class="doc-spec">' + esc(doc.specialization || doc.specialty || '') + '</div></div></div><p class="doc-qual">' + esc(doc.qualification) + '</p><div class="doc-meta"><span>' + regLabel + esc(doc.reg_no || doc.registration_no || '') + '</span><span class="doc-fee">&#8377;' + esc(doc.consultation_fee_inr || doc.consultation_fee || 0) + '</span></div></div><button type="button" data-book-dept="' + esc(deptVal) + '" class="doc-btn">' + bookLabel + '</button></div>';
     }).join('');
 
     grid.querySelectorAll('.doc-btn').forEach(function (btn) {
@@ -281,6 +422,7 @@
     var slotTime = slotHidden.value;
     var message = document.getElementById('book-message').value.trim();
     var consent = document.getElementById('book-consent').checked;
+    var whatsappOptIn = document.getElementById('book-whatsapp') ? document.getElementById('book-whatsapp').checked : false;
 
     if (!consent) {
       errBox.textContent = 'Please tick the consent box to confirm your appointment.';
@@ -300,7 +442,7 @@
 
     var btn = document.getElementById('book-submit-btn');
     btn.disabled = true;
-    btn.textContent = 'Confirming...';
+    btn.textContent = currentLang === 'mr' ? '\u0928\u093f\u0936\u094d\u091a\u093f\u0924 \u0915\u0930\u0924 \u0906\u0939\u0947...' : 'Confirming...';
 
     if (!currentIdempotencyKey) {
       currentIdempotencyKey = (window.crypto && crypto.randomUUID)
@@ -320,6 +462,7 @@
         slot_time: slotTime,
         payment_method: 'online_razorpay',
         consultation_type: (document.getElementById('book-ctype') ? document.getElementById('book-ctype').value : 'in_person'),
+        whatsapp_opt_in: whatsappOptIn,
         message: message,
         website_url: (document.getElementById('book-website') ? document.getElementById('book-website').value : '')
       })
@@ -335,6 +478,7 @@
         var appt = out.data.appointment || {};
         var pay = out.data.payment || {};
         var sms = out.data.confirmation_sms || {};
+        var wa = out.data.confirmation_whatsapp || null;
 
         lastConfirmedApptNo = appt.appointment_number || '';
         lastConfirmedMobile = mobile;
@@ -345,8 +489,10 @@
         document.getElementById('conf-patient').textContent = firstName + ' ' + lastName;
         document.getElementById('conf-department').textContent = appt.department || department;
         document.getElementById('conf-datetime').textContent = (appt.appointment_date || appointmentDate) + (appt.slot_time ? ' at ' + appt.slot_time : '');
+        var confCtype = document.getElementById('conf-ctype');
+        if (confCtype) confCtype.textContent = (appt.consultation_type === 'video_call') ? 'Video Call from Home (Teleconsultation)' : 'Hospital Visit (In-Person OPD)';
         document.getElementById('conf-payment').textContent = '\u20B9' + (pay.amount_inr || DEPT_TO_FEE[department] || 500) + ' \u2014 Online UPI / Card (' + String(pay.payment_status || 'PENDING').toUpperCase() + ')';
-        document.getElementById('conf-sms-text').textContent = sms.text || 'Appointment confirmation processed.';
+        document.getElementById('conf-sms-text').textContent = (sms.text || 'Appointment confirmation processed.') + (wa ? ' [WhatsApp alert: ' + String(wa.status || 'queued_local').toUpperCase() + ']' : '');
 
         document.getElementById('booking-form-wrap').classList.add('hidden');
         document.getElementById('booking-confirm-card').classList.remove('hidden');
@@ -358,7 +504,7 @@
       })
       .finally(function () {
         btn.disabled = false;
-        btn.textContent = 'Proceed with Online Payment & Confirm \u2192';
+        btn.textContent = currentLang === 'mr' ? MR_DICT.btn_book_sub : 'Proceed with Online Payment & Confirm \u2192';
       });
   });
 
@@ -430,14 +576,14 @@
         if (vBox && a.consultation_type === 'video_call') {
           vBox.classList.remove('hidden');
           if (a.video_join_url) {
-            vSt.textContent = 'Doctor has opened your private video consultation room!';
+            vSt.textContent = currentLang === 'mr' ? 'डॉक्टरांनी तुमची खाजगी व्हिडिओ कॉल रूम सुरू केली आहे!' : 'Doctor has opened your private video consultation room!';
             vBtn.href = a.video_join_url;
             vBtn.classList.remove('hidden');
           } else if (String(a.payment_status || '').toUpperCase() !== 'PAID') {
-            vSt.textContent = 'Complete online payment to unlock your video consultation room.';
+            vSt.textContent = currentLang === 'mr' ? 'व्हिडिओ सल्ला सुरू करण्यासाठी ऑनलाइन पेमेंट पूर्ण करा.' : 'Complete online payment to unlock your video consultation room.';
             vBtn.classList.add('hidden');
           } else {
-            vSt.textContent = 'Payment Confirmed! Waiting for Doctor to start the video call at your booked slot time.';
+            vSt.textContent = currentLang === 'mr' ? 'पेमेंट पूर्ण! डॉक्टरांनी व्हिडिओ कॉल सुरू करण्याची प्रतीक्षा करा.' : 'Payment Confirmed! Waiting for Doctor to start the video call at your booked slot time.';
             vBtn.classList.add('hidden');
           }
         } else if (vBox) {
@@ -451,7 +597,7 @@
       })
       .finally(function () {
         btn.disabled = false;
-        btn.textContent = 'Check Status';
+        btn.textContent = currentLang === 'mr' ? MR_DICT.btn_chk_sub : 'Sign In / Check Status';
       });
   });
 
@@ -472,6 +618,17 @@
   });
 
   // Initialize immediately
+  var langBtn = document.getElementById('lang-toggle-btn');
+  if (langBtn) {
+    langBtn.addEventListener('click', function () {
+      applyLanguage(currentLang === 'mr' ? 'en' : 'mr');
+    });
+  }
+  try {
+    var savedLang = localStorage.getItem('rmp_lang');
+    if (savedLang === 'mr') applyLanguage('mr');
+  } catch (e) {}
+
   var today = todayISO();
   dateInput.min = today;
   dateInput.value = today;

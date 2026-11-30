@@ -203,7 +203,7 @@ def run_audit() -> Dict[str, Any]:
             sync_ok = srv.db.sync_staff_passwords({"nurse": "TempRotated#2026!"}, skip_placeholders=True) == 1
             nurse_row = srv.db.get_user_by_username("nurse")
             sync_verified = bool(nurse_row and _verify_pw("TempRotated#2026!", nurse_row["password_hash"]))
-            srv.db.sync_staff_passwords({"nurse": cfg.staff_passwords["nurse"]}, skip_placeholders=True)
+            srv.db.sync_staff_passwords({"nurse": cfg.staff_passwords["nurse"]}, skip_placeholders=False)
             record(
                 "Scrypt Password Hashing & DB Security",
                 all_scrypt and no_plaintext and sync_ok and sync_verified and "Admin#RMP2026!" not in srv_py,
@@ -1781,19 +1781,27 @@ def run_audit() -> Dict[str, Any]:
                 f"maint_on_occupied={st_maint_occ}, race_201={ipd_race_codes.count(201)}/409={ipd_race_codes.count(409)}, discharge={st_disch_ok} (INR {disch_obj.get('bed_charges_inr')}), dup_discharge={st_disch_dup}",
             )
 
-            # 65. Public Teleconsultation Mode, Honeypot Field & Zero External CDN Integrity
+            # 65. Public Teleconsultation, Bilingual Toggle, WhatsApp UI, Honeypot & Zero CDN Integrity
             pub_ui_ok = (
                 'id="book-ctype"' in b_pub_home
                 and 'id="book-website"' in b_pub_home
+                and 'id="lang-toggle-btn"' in b_pub_home
+                and 'id="book-whatsapp"' in b_pub_home
                 and "consultation_type" in site_js
                 and "video_join_url" in site_js
                 and "website_url" in site_js
+                and "applyLanguage" in site_js
+                and "MR_DICT" in site_js
+                and "whatsapp_opt_in" in site_js
+                and 'id="notify-channel"' in b_staff_pg
+                and '<option value="whatsapp"' in b_staff_pg
+                and '<option value="both"' in b_staff_pg
                 and "cdn.tailwindcss.com" not in b_pub_home
             )
             record(
-                "Public Teleconsultation Mode, Honeypot Field & Zero External CDN Integrity",
+                "Public Teleconsultation, Bilingual Toggle, WhatsApp UI, Honeypot & Zero CDN",
                 pub_ui_ok,
-                f"book_ctype={'book-ctype' in b_pub_home}, honeypot_ui={'book-website' in b_pub_home}, no_cdn={'cdn.tailwindcss.com' not in b_pub_home}",
+                f"book_ctype={'book-ctype' in b_pub_home}, honeypot_ui={'book-website' in b_pub_home}, i18n={'lang-toggle-btn' in b_pub_home and 'applyLanguage' in site_js}, wa_ui={'book-whatsapp' in b_pub_home and 'notify-channel' in b_staff_pg}, no_cdn={'cdn.tailwindcss.com' not in b_pub_home}",
             )
 
             # 66. Session Epoch Invalidation, Token Rotation & Password DoS / Common-Password Cap

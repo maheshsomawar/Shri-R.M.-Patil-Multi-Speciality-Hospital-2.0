@@ -459,6 +459,13 @@ class HospitalServer(ThreadingHTTPServer):
         if not self._concurrency_sem.acquire(blocking=False):
             self.metrics.record(503)
             try:
+                # Drain buffered request bytes so Windows closesocket() emits a clean FIN rather than TCP RST over HTTP 503
+                request.settimeout(0.05)
+                try:
+                    request.recv(8192)
+                except OSError:
+                    pass
+                request.settimeout(1.0)
                 body = b'{"error":"Server is temporarily busy. Please try again shortly."}'
                 resp = (
                     b"HTTP/1.1 503 Service Unavailable\r\n"
