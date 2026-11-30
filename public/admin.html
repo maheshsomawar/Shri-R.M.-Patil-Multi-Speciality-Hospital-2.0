@@ -1,98 +1,678 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Admin Command Center — Shri R.M. Patil Multi Speciality Hospital</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 64 64%27%3E%3Crect width=%2764%27 height=%2764%27 rx=%2716%27 fill=%27%2300768A%27/%3E%3Cpath d=%27M27 14h10v13h13v10H37v13H27V37H14V27h13z%27 fill=%27%23fff%27/%3E%3C/svg%3E" />
+  <link rel="icon" type="image/svg+xml"
+    href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 64 64%27%3E%3Crect width=%2764%27 height=%2764%27 rx=%2716%27 fill=%27%2300768A%27/%3E%3Cpath d=%27M27 14h10v13h13v10H37v13H27V37H14V27h13z%27 fill=%27%23fff%27/%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" media="print" onload="this.media='all'" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"
+    media="print" onload="this.media='all'" />
   <style>
-    *,*::before,*::after{box-sizing:border-box}
-    html{font-family:'Inter',system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;-webkit-text-size-adjust:100%}
-    body{margin:0;background:#f1f5f9;color:#0f172a;line-height:1.5;overflow-x:hidden}
-    a{color:inherit;text-decoration:none}
-    button,input,select{font-family:inherit}
-    .hidden{display:none!important}
-    .shell{display:flex;min-height:100vh}
-    .sidebar{width:262px;background:#0B1242;color:#cbd5e1;display:flex;flex-direction:column;position:fixed;inset:0 auto 0 0;z-index:50;transform:translateX(-100%);transition:transform .2s ease}
-    .sidebar.open{transform:translateX(0)}
-    .sb-backdrop{position:fixed;inset:0;background:rgba(15,23,42,.55);z-index:45;display:none}
-    .sb-backdrop.open{display:block}
-    .sb-head{padding:20px 18px;border-bottom:1px solid rgba(255,255,255,.1);display:flex;align-items:center;gap:12px}
-    .sb-logo{width:40px;height:40px;border-radius:12px;background:#00768A;color:#fff;font-weight:900;font-size:20px;display:flex;align-items:center;justify-content:center;flex-shrink:0}
-    .sb-title{font-weight:800;color:#fff;font-size:14.5px;line-height:1.2}
-    .sb-sub{font-size:11px;color:#5eead4;font-weight:600;margin-top:2px}
-    .sb-nav{flex:1;padding:14px 12px;display:flex;flex-direction:column;gap:4px;overflow-y:auto}
-    .sb-group{font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:.1em;color:#64748b;padding:12px 10px 4px}
-    .sb-btn{display:flex;align-items:center;justify-content:space-between;width:100%;padding:11px 12px;border-radius:12px;border:0;background:transparent;color:#cbd5e1;font-size:13.5px;font-weight:600;cursor:pointer;text-align:left;transition:all .15s}
-    .sb-btn:hover{background:rgba(255,255,255,.08);color:#fff}
-    .sb-btn.active{background:#00768A;color:#fff;font-weight:700;box-shadow:0 4px 12px rgba(0,118,138,.35)}
-    .sb-foot{padding:14px 12px;border-top:1px solid rgba(255,255,255,.1);display:flex;flex-direction:column;gap:8px}
-    .sb-link{display:block;padding:9px 12px;border-radius:10px;background:rgba(255,255,255,.08);color:#e2e8f0;font-size:12.5px;font-weight:600;text-align:center}
-    .sb-link:hover{background:rgba(255,255,255,.15);color:#fff}
-    .sb-logout{padding:9px 12px;border-radius:10px;border:1px solid rgba(248,113,113,.4);background:rgba(239,68,68,.12);color:#fca5a5;font-size:12.5px;font-weight:700;cursor:pointer}
-    .sb-logout:hover{background:rgba(239,68,68,.25);color:#fff}
-    .main{flex:1;display:flex;flex-direction:column;min-width:0}
-    .topbar{position:sticky;top:0;z-index:30;background:#fff;border-bottom:1px solid #e2e8f0;padding:12px 18px;display:flex;align-items:center;justify-content:space-between;gap:12px}
-    .tb-left{display:flex;align-items:center;gap:12px;min-width:0}
-    .tb-menu{width:40px;height:40px;border-radius:10px;border:1px solid #cbd5e1;background:#fff;color:#334155;cursor:pointer;display:flex;align-items:center;justify-content:center}
-    .tb-h1{margin:0;font-size:17px;font-weight:800;color:#0f172a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-    .tb-right{display:flex;align-items:center;gap:8px}
-    .cmd-trigger{display:inline-flex;align-items:center;gap:8px;padding:8px 12px;border-radius:10px;border:1px solid #cbd5e1;background:#f8fafc;color:#475569;font-size:12.5px;font-weight:600;cursor:pointer}
-    .cmd-trigger kbd{font-size:10.5px;padding:2px 6px;border-radius:5px;background:#fff;border:1px solid #cbd5e1;color:#334155}
-    .btn-refresh{padding:8px 14px;border-radius:10px;border:0;background:#00768A;color:#fff;font-size:12.5px;font-weight:700;cursor:pointer}
-    .btn-refresh:hover{background:#005B6B}
-    .admin-pill{padding:6px 12px;border-radius:999px;background:#fef3c7;border:1px solid #fcd34d;color:#92400e;font-size:11.5px;font-weight:800}
-    .content{padding:20px 18px 44px;max-width:1280px;width:100%;margin:0 auto;display:flex;flex-direction:column;gap:20px}
-    .kpi-grid{display:grid;grid-template-columns:1fr;gap:14px}
-    .kpi{background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:18px;box-shadow:0 1px 4px rgba(15,23,42,.04)}
-    .kpi-k{font-size:11.5px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:#64748b}
-    .kpi-v{font-size:25px;font-weight:900;color:#0f172a;margin-top:6px}
-    .kpi-v.teal{color:#00768A}.kpi-v.green{color:#047857}.kpi-v.amber{color:#b45309}
-    .kpi-sub{font-size:12px;color:#64748b;margin-top:4px}
-    .panel{background:#fff;border:1px solid #e2e8f0;border-radius:18px;overflow:hidden;box-shadow:0 2px 8px rgba(15,23,42,.04)}
-    .panel-head{padding:16px 20px;border-bottom:1px solid #e2e8f0;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}
-    .panel-title{margin:0;font-size:16px;font-weight:800;color:#0f172a}
-    .panel-sub{font-size:12px;color:#64748b;margin-top:2px}
-    .panel-body{padding:18px 20px}
-    .filters{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
-    .inp,.sel{padding:9px 12px;border-radius:10px;border:1px solid #cbd5e1;font-size:13px;background:#fff;color:#0f172a}
-    .inp:focus,.sel:focus{outline:2px solid #00768A;border-color:#00768A}
-    .table-wrap{overflow-x:auto}
-    table{width:100%;border-collapse:collapse;font-size:13px;min-width:640px}
-    th{text-align:left;padding:11px 14px;background:#f8fafc;color:#475569;font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.05em;border-bottom:1px solid #e2e8f0}
-    td{padding:12px 14px;border-bottom:1px solid #f1f5f9;color:#1e293b;vertical-align:middle}
-    tr:hover td{background:#f8fafc}
-    .badge{display:inline-block;padding:3px 10px;border-radius:999px;font-size:11px;font-weight:800;text-transform:uppercase}
-    .b-green{background:#dcfce7;color:#166534}.b-amber{background:#fef3c7;color:#92400e}.b-blue{background:#dbeafe;color:#1e40af}.b-red{background:#fee2e2;color:#991b1b}.b-teal{background:#ccfbf1;color:#115e59}
-    .empty{padding:28px;text-align:center;color:#64748b;font-size:13.5px}
-    .btn-gold{background:#F4B400;color:#0f172a;border:0;border-radius:10px;padding:9px 14px;font-size:12.5px;font-weight:800;cursor:pointer}
-    .btn-gold:hover{background:#e0a400}
-    .btn-out{padding:7px 11px;border-radius:8px;border:1px solid #cbd5e1;background:#fff;color:#334155;font-size:11.5px;font-weight:700;cursor:pointer}
-    .btn-red{padding:7px 11px;border-radius:8px;border:1px solid #fecaca;background:#fef2f2;color:#b91c1c;font-size:11.5px;font-weight:700;cursor:pointer}
-    .btn-ok{padding:7px 11px;border-radius:8px;border:1px solid #a7f3d0;background:#ecfdf5;color:#047857;font-size:11.5px;font-weight:700;cursor:pointer}
-    .form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;align-items:end;margin-bottom:16px}
-    .fld label{display:block;font-size:10.5px;font-weight:800;text-transform:uppercase;letter-spacing:.04em;color:#475569;margin-bottom:4px}
-    .cmd-bg{position:fixed;inset:0;z-index:80;background:rgba(15,23,42,.6);display:flex;align-items:flex-start;justify-content:center;padding:12vh 16px}
-    .cmd-box{background:#fff;border-radius:16px;max-width:500px;width:100%;box-shadow:0 24px 60px rgba(0,0,0,.3);overflow:hidden;border:1px solid #e2e8f0}
-    .cmd-inp{width:100%;padding:14px 16px;border:0;border-bottom:1px solid #e2e8f0;font-size:14.5px;outline:none}
-    .cmd-list{max-height:280px;overflow-y:auto;padding:8px}
-    .cmd-item{display:block;width:100%;text-align:left;padding:10px 12px;border:0;border-radius:10px;background:transparent;font-size:13.5px;font-weight:600;color:#1e293b;cursor:pointer}
-    .cmd-item:hover{background:#f0fdfa;color:#00768A}
-    #toast-box{position:fixed;bottom:18px;right:18px;z-index:90;display:flex;flex-direction:column;gap:8px;max-width:360px}
-    .toast{border-radius:12px;padding:11px 14px;font-size:12.5px;font-weight:700;color:#fff;background:#00768A;box-shadow:0 10px 25px rgba(0,0,0,.2)}
-    .toast.red{background:#dc2626}
-    @media(min-width:640px){.kpi-grid{grid-template-columns:repeat(2,1fr)}}
-    @media(min-width:1024px){
-      .sidebar{transform:translateX(0);position:sticky;top:0;height:100vh}
-      .tb-menu,.sb-backdrop{display:none!important}
-      .kpi-grid{grid-template-columns:repeat(4,1fr)}
-      .content{padding:24px 28px 48px}
+    *,
+    *::before,
+    *::after {
+      box-sizing: border-box
+    }
+
+    html {
+      font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      -webkit-text-size-adjust: 100%
+    }
+
+    body {
+      margin: 0;
+      background: #f1f5f9;
+      color: #0f172a;
+      line-height: 1.5;
+      overflow-x: hidden
+    }
+
+    a {
+      color: inherit;
+      text-decoration: none
+    }
+
+    button,
+    input,
+    select {
+      font-family: inherit
+    }
+
+    .hidden {
+      display: none !important
+    }
+
+    .shell {
+      display: flex;
+      min-height: 100vh
+    }
+
+    .sidebar {
+      width: 262px;
+      background: #0B1242;
+      color: #cbd5e1;
+      display: flex;
+      flex-direction: column;
+      position: fixed;
+      inset: 0 auto 0 0;
+      z-index: 50;
+      transform: translateX(-100%);
+      transition: transform .2s ease
+    }
+
+    .sidebar.open {
+      transform: translateX(0)
+    }
+
+    .sb-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, .55);
+      z-index: 45;
+      display: none
+    }
+
+    .sb-backdrop.open {
+      display: block
+    }
+
+    .sb-head {
+      padding: 20px 18px;
+      border-bottom: 1px solid rgba(255, 255, 255, .1);
+      display: flex;
+      align-items: center;
+      gap: 12px
+    }
+
+    .sb-logo {
+      width: 40px;
+      height: 40px;
+      border-radius: 12px;
+      background: #00768A;
+      color: #fff;
+      font-weight: 900;
+      font-size: 20px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0
+    }
+
+    .sb-title {
+      font-weight: 800;
+      color: #fff;
+      font-size: 14.5px;
+      line-height: 1.2
+    }
+
+    .sb-sub {
+      font-size: 11px;
+      color: #5eead4;
+      font-weight: 600;
+      margin-top: 2px
+    }
+
+    .sb-nav {
+      flex: 1;
+      padding: 14px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      overflow-y: auto
+    }
+
+    .sb-group {
+      font-size: 10px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: .1em;
+      color: #64748b;
+      padding: 12px 10px 4px
+    }
+
+    .sb-btn {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      width: 100%;
+      padding: 11px 12px;
+      border-radius: 12px;
+      border: 0;
+      background: transparent;
+      color: #cbd5e1;
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+      text-align: left;
+      transition: all .15s
+    }
+
+    .sb-btn:hover {
+      background: rgba(255, 255, 255, .08);
+      color: #fff
+    }
+
+    .sb-btn.active {
+      background: #00768A;
+      color: #fff;
+      font-weight: 700;
+      box-shadow: 0 4px 12px rgba(0, 118, 138, .35)
+    }
+
+    .sb-foot {
+      padding: 14px 12px;
+      border-top: 1px solid rgba(255, 255, 255, .1);
+      display: flex;
+      flex-direction: column;
+      gap: 8px
+    }
+
+    .sb-link {
+      display: block;
+      padding: 9px 12px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, .08);
+      color: #e2e8f0;
+      font-size: 12.5px;
+      font-weight: 600;
+      text-align: center
+    }
+
+    .sb-link:hover {
+      background: rgba(255, 255, 255, .15);
+      color: #fff
+    }
+
+    .sb-logout {
+      padding: 9px 12px;
+      border-radius: 10px;
+      border: 1px solid rgba(248, 113, 113, .4);
+      background: rgba(239, 68, 68, .12);
+      color: #fca5a5;
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer
+    }
+
+    .sb-logout:hover {
+      background: rgba(239, 68, 68, .25);
+      color: #fff
+    }
+
+    .main {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      min-width: 0
+    }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      background: #fff;
+      border-bottom: 1px solid #e2e8f0;
+      padding: 12px 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px
+    }
+
+    .tb-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0
+    }
+
+    .tb-menu {
+      width: 40px;
+      height: 40px;
+      border-radius: 10px;
+      border: 1px solid #cbd5e1;
+      background: #fff;
+      color: #334155;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center
+    }
+
+    .tb-h1 {
+      margin: 0;
+      font-size: 17px;
+      font-weight: 800;
+      color: #0f172a;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis
+    }
+
+    .tb-right {
+      display: flex;
+      align-items: center;
+      gap: 8px
+    }
+
+    .cmd-trigger {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 12px;
+      border-radius: 10px;
+      border: 1px solid #cbd5e1;
+      background: #f8fafc;
+      color: #475569;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer
+    }
+
+    .cmd-trigger kbd {
+      font-size: 10.5px;
+      padding: 2px 6px;
+      border-radius: 5px;
+      background: #fff;
+      border: 1px solid #cbd5e1;
+      color: #334155
+    }
+
+    .btn-refresh {
+      padding: 8px 14px;
+      border-radius: 10px;
+      border: 0;
+      background: #00768A;
+      color: #fff;
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer
+    }
+
+    .btn-refresh:hover {
+      background: #005B6B
+    }
+
+    .admin-pill {
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: #fef3c7;
+      border: 1px solid #fcd34d;
+      color: #92400e;
+      font-size: 11.5px;
+      font-weight: 800
+    }
+
+    .content {
+      padding: 20px 18px 44px;
+      max-width: 1280px;
+      width: 100%;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 20px
+    }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 14px
+    }
+
+    .kpi {
+      background: #fff;
+      border: 1px solid #e2e8f0;
+      border-radius: 16px;
+      padding: 18px;
+      box-shadow: 0 1px 4px rgba(15, 23, 42, .04)
+    }
+
+    .kpi-k {
+      font-size: 11.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: .05em;
+      color: #64748b
+    }
+
+    .kpi-v {
+      font-size: 25px;
+      font-weight: 900;
+      color: #0f172a;
+      margin-top: 6px
+    }
+
+    .kpi-v.teal {
+      color: #00768A
+    }
+
+    .kpi-v.green {
+      color: #047857
+    }
+
+    .kpi-v.amber {
+      color: #b45309
+    }
+
+    .kpi-sub {
+      font-size: 12px;
+      color: #64748b;
+      margin-top: 4px
+    }
+
+    .panel {
+      background: #fff;
+      border: 1px solid #e2e8f0;
+      border-radius: 18px;
+      overflow: hidden;
+      box-shadow: 0 2px 8px rgba(15, 23, 42, .04)
+    }
+
+    .panel-head {
+      padding: 16px 20px;
+      border-bottom: 1px solid #e2e8f0;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px
+    }
+
+    .panel-title {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 800;
+      color: #0f172a
+    }
+
+    .panel-sub {
+      font-size: 12px;
+      color: #64748b;
+      margin-top: 2px
+    }
+
+    .panel-body {
+      padding: 18px 20px
+    }
+
+    .filters {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center
+    }
+
+    .inp,
+    .sel {
+      padding: 9px 12px;
+      border-radius: 10px;
+      border: 1px solid #cbd5e1;
+      font-size: 13px;
+      background: #fff;
+      color: #0f172a
+    }
+
+    .inp:focus,
+    .sel:focus {
+      outline: 2px solid #00768A;
+      border-color: #00768A
+    }
+
+    .table-wrap {
+      overflow-x: auto
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+      min-width: 640px
+    }
+
+    th {
+      text-align: left;
+      padding: 11px 14px;
+      background: #f8fafc;
+      color: #475569;
+      font-size: 11px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: .05em;
+      border-bottom: 1px solid #e2e8f0
+    }
+
+    td {
+      padding: 12px 14px;
+      border-bottom: 1px solid #f1f5f9;
+      color: #1e293b;
+      vertical-align: middle
+    }
+
+    tr:hover td {
+      background: #f8fafc
+    }
+
+    .badge {
+      display: inline-block;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 800;
+      text-transform: uppercase
+    }
+
+    .b-green {
+      background: #dcfce7;
+      color: #166534
+    }
+
+    .b-amber {
+      background: #fef3c7;
+      color: #92400e
+    }
+
+    .b-blue {
+      background: #dbeafe;
+      color: #1e40af
+    }
+
+    .b-red {
+      background: #fee2e2;
+      color: #991b1b
+    }
+
+    .b-teal {
+      background: #ccfbf1;
+      color: #115e59
+    }
+
+    .empty {
+      padding: 28px;
+      text-align: center;
+      color: #64748b;
+      font-size: 13.5px
+    }
+
+    .btn-gold {
+      background: #F4B400;
+      color: #0f172a;
+      border: 0;
+      border-radius: 10px;
+      padding: 9px 14px;
+      font-size: 12.5px;
+      font-weight: 800;
+      cursor: pointer
+    }
+
+    .btn-gold:hover {
+      background: #e0a400
+    }
+
+    .btn-out {
+      padding: 7px 11px;
+      border-radius: 8px;
+      border: 1px solid #cbd5e1;
+      background: #fff;
+      color: #334155;
+      font-size: 11.5px;
+      font-weight: 700;
+      cursor: pointer
+    }
+
+    .btn-red {
+      padding: 7px 11px;
+      border-radius: 8px;
+      border: 1px solid #fecaca;
+      background: #fef2f2;
+      color: #b91c1c;
+      font-size: 11.5px;
+      font-weight: 700;
+      cursor: pointer
+    }
+
+    .btn-ok {
+      padding: 7px 11px;
+      border-radius: 8px;
+      border: 1px solid #a7f3d0;
+      background: #ecfdf5;
+      color: #047857;
+      font-size: 11.5px;
+      font-weight: 700;
+      cursor: pointer
+    }
+
+    .form-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+      gap: 10px;
+      align-items: end;
+      margin-bottom: 16px
+    }
+
+    .fld label {
+      display: block;
+      font-size: 10.5px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: .04em;
+      color: #475569;
+      margin-bottom: 4px
+    }
+
+    .cmd-bg {
+      position: fixed;
+      inset: 0;
+      z-index: 80;
+      background: rgba(15, 23, 42, .6);
+      display: flex;
+      align-items: flex-start;
+      justify-content: center;
+      padding: 12vh 16px
+    }
+
+    .cmd-box {
+      background: #fff;
+      border-radius: 16px;
+      max-width: 500px;
+      width: 100%;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, .3);
+      overflow: hidden;
+      border: 1px solid #e2e8f0
+    }
+
+    .cmd-inp {
+      width: 100%;
+      padding: 14px 16px;
+      border: 0;
+      border-bottom: 1px solid #e2e8f0;
+      font-size: 14.5px;
+      outline: none
+    }
+
+    .cmd-list {
+      max-height: 280px;
+      overflow-y: auto;
+      padding: 8px
+    }
+
+    .cmd-item {
+      display: block;
+      width: 100%;
+      text-align: left;
+      padding: 10px 12px;
+      border: 0;
+      border-radius: 10px;
+      background: transparent;
+      font-size: 13.5px;
+      font-weight: 600;
+      color: #1e293b;
+      cursor: pointer
+    }
+
+    .cmd-item:hover {
+      background: #f0fdfa;
+      color: #00768A
+    }
+
+    #toast-box {
+      position: fixed;
+      bottom: 18px;
+      right: 18px;
+      z-index: 90;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-width: 360px
+    }
+
+    .toast {
+      border-radius: 12px;
+      padding: 11px 14px;
+      font-size: 12.5px;
+      font-weight: 700;
+      color: #fff;
+      background: #00768A;
+      box-shadow: 0 10px 25px rgba(0, 0, 0, .2)
+    }
+
+    .toast.red {
+      background: #dc2626
+    }
+
+    @media(min-width:640px) {
+      .kpi-grid {
+        grid-template-columns: repeat(2, 1fr)
+      }
+    }
+
+    @media(min-width:1024px) {
+      .sidebar {
+        transform: translateX(0);
+        position: sticky;
+        top: 0;
+        height: 100vh
+      }
+
+      .tb-menu,
+      .sb-backdrop {
+        display: none !important
+      }
+
+      .kpi-grid {
+        grid-template-columns: repeat(4, 1fr)
+      }
+
+      .content {
+        padding: 24px 28px 48px
+      }
     }
   </style>
 </head>
+
 <body>
   <div id="toast-box" role="status" aria-live="polite"></div>
   <div id="sb-backdrop" class="sb-backdrop"></div>
@@ -148,23 +728,54 @@
         <!-- SECTION 1: OVERVIEW -->
         <section id="sec-overview" class="sec-view">
           <div class="kpi-grid">
-            <div class="kpi"><div class="kpi-k">Today's Appointments</div><div class="kpi-v teal" id="kpi-today">0</div><div class="kpi-sub" id="kpi-date">IST Today</div></div>
-            <div class="kpi"><div class="kpi-k">Total Appointments</div><div class="kpi-v" id="kpi-total">0</div><div class="kpi-sub" id="kpi-patients">0 registered patients</div></div>
-            <div class="kpi"><div class="kpi-k">Hospital Paid Revenue</div><div class="kpi-v green" id="kpi-paid">&#8377;0</div><div class="kpi-sub" id="kpi-pending">Pending: &#8377;0</div></div>
-            <div class="kpi"><div class="kpi-k">Security Audit Suite</div><div class="kpi-v green">75 / 75 PASS</div><div class="kpi-sub" id="kpi-lowstock-sub">0 low-stock alerts</div></div>
+            <div class="kpi">
+              <div class="kpi-k">Today's Appointments</div>
+              <div class="kpi-v teal" id="kpi-today">0</div>
+              <div class="kpi-sub" id="kpi-date">IST Today</div>
+            </div>
+            <div class="kpi">
+              <div class="kpi-k">Total Appointments</div>
+              <div class="kpi-v" id="kpi-total">0</div>
+              <div class="kpi-sub" id="kpi-patients">0 registered patients</div>
+            </div>
+            <div class="kpi">
+              <div class="kpi-k">Hospital Paid Revenue</div>
+              <div class="kpi-v green" id="kpi-paid">&#8377;0</div>
+              <div class="kpi-sub" id="kpi-pending">Pending: &#8377;0</div>
+            </div>
+            <div class="kpi">
+              <div class="kpi-k">Security Audit Suite</div>
+              <div class="kpi-v green">75 / 75 PASS</div>
+              <div class="kpi-sub" id="kpi-lowstock-sub">0 low-stock alerts</div>
+            </div>
           </div>
 
           <div class="panel" style="margin-top:20px">
             <div class="panel-head">
-              <div><h2 class="panel-title">Live Server Observability &amp; Queue Health</h2><div class="panel-sub">Real-time request counters, error rate, and background job queue</div></div>
+              <div>
+                <h2 class="panel-title">Live Server Observability &amp; Queue Health</h2>
+                <div class="panel-sub">Real-time request counters, error rate, and background job queue</div>
+              </div>
               <span class="badge b-teal" id="metrics-status">HEALTHY</span>
             </div>
             <div class="panel-body">
               <div class="kpi-grid">
-                <div class="kpi"><div class="kpi-k">Total Requests</div><div class="kpi-v" id="m-reqs">0</div></div>
-                <div class="kpi"><div class="kpi-k">Server 5xx Errors</div><div class="kpi-v green" id="m-5xx">0</div></div>
-                <div class="kpi"><div class="kpi-k">Registered Doctors</div><div class="kpi-v teal" id="m-docs">4</div></div>
-                <div class="kpi"><div class="kpi-k">Background Jobs</div><div class="kpi-v" id="m-jobs">0</div></div>
+                <div class="kpi">
+                  <div class="kpi-k">Total Requests</div>
+                  <div class="kpi-v" id="m-reqs">0</div>
+                </div>
+                <div class="kpi">
+                  <div class="kpi-k">Server 5xx Errors</div>
+                  <div class="kpi-v green" id="m-5xx">0</div>
+                </div>
+                <div class="kpi">
+                  <div class="kpi-k">Registered Doctors</div>
+                  <div class="kpi-v teal" id="m-docs">4</div>
+                </div>
+                <div class="kpi">
+                  <div class="kpi-k">Background Jobs</div>
+                  <div class="kpi-v" id="m-jobs">0</div>
+                </div>
               </div>
             </div>
           </div>
@@ -176,14 +787,20 @@
             <div class="panel-head">
               <div>
                 <h2 class="panel-title">Individual Staff Logins, Roles &amp; Passwords</h2>
-                <div class="panel-sub">Create separate login accounts for doctors, nurses, receptionists, billing clerks, pharmacists, and lab technicians, assign individual passwords, or disable inactive logins.</div>
+                <div class="panel-sub">Create separate login accounts for doctors, nurses, receptionists, billing
+                  clerks, pharmacists, and lab technicians, assign individual passwords, or disable inactive logins.
+                </div>
               </div>
               <span class="badge b-teal">salted scrypt</span>
             </div>
             <div class="panel-body">
               <form id="admin-create-user-form" class="form-grid">
-                <div class="fld"><label for="admin-new-username">Username</label><input id="admin-new-username" type="text" required pattern="[a-z0-9_]{3,30}" placeholder="e.g. nurse_ward2" class="inp" style="width:100%" /></div>
-                <div class="fld"><label for="admin-new-fullname">Full Name</label><input id="admin-new-fullname" type="text" required maxlength="80" placeholder="Sunita Shinde" class="inp" style="width:100%" /></div>
+                <div class="fld"><label for="admin-new-username">Username</label><input id="admin-new-username"
+                    type="text" required pattern="[a-z0-9_]{3,30}" placeholder="e.g. nurse_ward2" class="inp"
+                    style="width:100%" /></div>
+                <div class="fld"><label for="admin-new-fullname">Full Name</label><input id="admin-new-fullname"
+                    type="text" required maxlength="80" placeholder="Sunita Shinde" class="inp" style="width:100%" />
+                </div>
                 <div class="fld">
                   <label for="admin-new-role">Role</label>
                   <select id="admin-new-role" class="sel" style="width:100%">
@@ -196,17 +813,31 @@
                     <option value="admin">admin</option>
                   </select>
                 </div>
-                <div class="fld"><label for="admin-new-dept">Department</label><input id="admin-new-dept" type="text" maxlength="80" placeholder="Surgical Ward" class="inp" style="width:100%" /></div>
-                <div class="fld"><label for="admin-new-password">Password (8+)</label><input id="admin-new-password" type="password" required minlength="8" placeholder="Letter + digit" class="inp" style="width:100%" /></div>
+                <div class="fld"><label for="admin-new-dept">Department</label><input id="admin-new-dept" type="text"
+                    maxlength="80" placeholder="Surgical Ward" class="inp" style="width:100%" /></div>
+                <div class="fld"><label for="admin-new-password">Password (8+)</label><input id="admin-new-password"
+                    type="password" required minlength="8" placeholder="Letter + digit" class="inp"
+                    style="width:100%" /></div>
                 <div><button type="submit" class="btn-gold" style="width:100%">+ Create Staff Account</button></div>
               </form>
             </div>
             <div class="table-wrap">
               <table>
                 <thead>
-                  <tr><th>Username</th><th>Full Name</th><th>Role</th><th>Department</th><th>Status &amp; Recovery</th><th>Assign Password &amp; Active Toggle</th></tr>
+                  <tr>
+                    <th>Username</th>
+                    <th>Full Name</th>
+                    <th>Role</th>
+                    <th>Department</th>
+                    <th>Status &amp; Recovery</th>
+                    <th>Assign Password &amp; Active Toggle</th>
+                  </tr>
                 </thead>
-                <tbody id="admin-staff-tbody"><tr><td colspan="6" class="empty">Loading staff accounts...</td></tr></tbody>
+                <tbody id="admin-staff-tbody">
+                  <tr>
+                    <td colspan="6" class="empty">Loading staff accounts...</td>
+                  </tr>
+                </tbody>
               </table>
             </div>
           </div>
@@ -216,7 +847,10 @@
         <section id="sec-appointments" class="sec-view hidden">
           <div class="panel">
             <div class="panel-head">
-              <div><h2 class="panel-title">Hospital Appointments Queue</h2><div class="panel-sub">Searchable across all 4 specialist departments</div></div>
+              <div>
+                <h2 class="panel-title">Hospital Appointments Queue</h2>
+                <div class="panel-sub">Searchable across all 4 specialist departments</div>
+              </div>
               <div class="filters">
                 <input type="search" id="appt-search" class="inp" placeholder="Search name, APT no, doctor..." />
                 <select id="appt-status-filter" class="sel">
@@ -230,8 +864,20 @@
             </div>
             <div class="table-wrap">
               <table>
-                <thead><tr><th>Appointment No</th><th>Patient</th><th>Doctor / Department</th><th>Date &amp; Slot</th><th>Status</th></tr></thead>
-                <tbody id="appt-tbody"><tr><td colspan="5" class="empty">Loading appointments...</td></tr></tbody>
+                <thead>
+                  <tr>
+                    <th>Appointment No</th>
+                    <th>Patient</th>
+                    <th>Doctor / Department</th>
+                    <th>Date &amp; Slot</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody id="appt-tbody">
+                  <tr>
+                    <td colspan="5" class="empty">Loading appointments...</td>
+                  </tr>
+                </tbody>
               </table>
             </div>
           </div>
@@ -241,7 +887,11 @@
         <section id="sec-holidays" class="sec-view hidden">
           <div class="panel">
             <div class="panel-head">
-              <div><h2 class="panel-title">Doctor OPD Leave &amp; Holiday Manager</h2><div class="panel-sub">Blocked dates automatically close public OPD booking slots for that specialist</div></div>
+              <div>
+                <h2 class="panel-title">Doctor OPD Leave &amp; Holiday Manager</h2>
+                <div class="panel-sub">Blocked dates automatically close public OPD booking slots for that specialist
+                </div>
+              </div>
             </div>
             <div class="panel-body">
               <form id="admin-holiday-form" style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:16px">
@@ -252,7 +902,8 @@
                   <option value="dr_snehal">Dr. Snehal Patil</option>
                 </select>
                 <input id="hol-date" type="date" required class="inp" />
-                <input id="hol-reason" type="text" required maxlength="120" placeholder="Reason (e.g. Conference / Leave)" class="inp" style="flex:1;min-width:180px" />
+                <input id="hol-reason" type="text" required maxlength="120"
+                  placeholder="Reason (e.g. Conference / Leave)" class="inp" style="flex:1;min-width:180px" />
                 <button type="submit" class="btn-gold">Block Date</button>
               </form>
               <div id="admin-holidays-list" style="display:flex;flex-direction:column;gap:8px;font-size:13px"></div>
@@ -264,15 +915,34 @@
         <section id="sec-pharmacy" class="sec-view hidden">
           <div class="panel">
             <div class="panel-head">
-              <div><h2 class="panel-title">Shiv Medical Stores &mdash; Separate Pharmacy Financial Report</h2><div class="panel-sub">Strictly isolated from Hospital OPD/IPD billing (PHM- &amp; PUR- ledgers)</div></div>
+              <div>
+                <h2 class="panel-title">Shiv Medical Stores &mdash; Separate Pharmacy Financial Report</h2>
+                <div class="panel-sub">Strictly isolated from Hospital OPD/IPD billing (PHM- &amp; PUR- ledgers)</div>
+              </div>
               <span class="badge b-green">ISOLATED LEDGER</span>
             </div>
             <div class="panel-body">
               <div class="kpi-grid">
-                <div class="kpi"><div class="kpi-k">Total Store Sales</div><div class="kpi-v green" id="ph-sales">&#8377;0</div><div class="kpi-sub" id="ph-bills">0 pharmacy bills</div></div>
-                <div class="kpi"><div class="kpi-k">Supplier Purchases</div><div class="kpi-v" id="ph-purchases">&#8377;0</div><div class="kpi-sub">Batch stock procurement</div></div>
-                <div class="kpi"><div class="kpi-k">Recorded Net Margin</div><div class="kpi-v teal" id="ph-margin">&#8377;0</div><div class="kpi-sub">Sales minus purchases</div></div>
-                <div class="kpi"><div class="kpi-k">Low-Stock Alerts</div><div class="kpi-v amber" id="ph-low">0</div><div class="kpi-sub">Items at or below reorder</div></div>
+                <div class="kpi">
+                  <div class="kpi-k">Total Store Sales</div>
+                  <div class="kpi-v green" id="ph-sales">&#8377;0</div>
+                  <div class="kpi-sub" id="ph-bills">0 pharmacy bills</div>
+                </div>
+                <div class="kpi">
+                  <div class="kpi-k">Supplier Purchases</div>
+                  <div class="kpi-v" id="ph-purchases">&#8377;0</div>
+                  <div class="kpi-sub">Batch stock procurement</div>
+                </div>
+                <div class="kpi">
+                  <div class="kpi-k">Recorded Net Margin</div>
+                  <div class="kpi-v teal" id="ph-margin">&#8377;0</div>
+                  <div class="kpi-sub">Sales minus purchases</div>
+                </div>
+                <div class="kpi">
+                  <div class="kpi-k">Low-Stock Alerts</div>
+                  <div class="kpi-v amber" id="ph-low">0</div>
+                  <div class="kpi-sub">Items at or below reorder</div>
+                </div>
               </div>
             </div>
           </div>
@@ -281,20 +951,38 @@
         <!-- SECTION 6: LABORATORY CATALOG -->
         <section id="sec-lab" class="sec-view hidden">
           <div class="panel">
-            <div class="panel-head"><div><h2 class="panel-title">Dynamic Laboratory Test Catalog</h2><div class="panel-sub">Admin &amp; Lab Technicians can add new diagnostic tests anytime</div></div></div>
+            <div class="panel-head">
+              <div>
+                <h2 class="panel-title">Dynamic Laboratory Test Catalog</h2>
+                <div class="panel-sub">Admin &amp; Lab Technicians can add new diagnostic tests anytime</div>
+              </div>
+            </div>
             <div class="panel-body">
               <form id="add-lab-form" style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:16px">
                 <input type="text" id="lab-code" class="inp" placeholder="Code (e.g. CAT-HBA1C)" required />
-                <input type="text" id="lab-name" class="inp" placeholder="Test Name" required style="flex:1;min-width:180px" />
+                <input type="text" id="lab-name" class="inp" placeholder="Test Name" required
+                  style="flex:1;min-width:180px" />
                 <input type="text" id="lab-cat" class="inp" placeholder="Category" value="Pathology" />
-                <input type="number" id="lab-price" class="inp" placeholder="Price INR" min="50" max="50000" required style="width:120px" />
+                <input type="number" id="lab-price" class="inp" placeholder="Price INR" min="50" max="50000" required
+                  style="width:120px" />
                 <button type="submit" class="btn-gold">+ Add Lab Test</button>
               </form>
               <div id="lab-msg" class="hidden" style="margin-bottom:12px;font-size:13px;font-weight:700"></div>
               <div class="table-wrap">
                 <table>
-                  <thead><tr><th>Code</th><th>Test Name</th><th>Category</th><th>Default Fee</th></tr></thead>
-                  <tbody id="lab-tbody"><tr><td colspan="4" class="empty">Loading catalog...</td></tr></tbody>
+                  <thead>
+                    <tr>
+                      <th>Code</th>
+                      <th>Test Name</th>
+                      <th>Category</th>
+                      <th>Default Fee</th>
+                    </tr>
+                  </thead>
+                  <tbody id="lab-tbody">
+                    <tr>
+                      <td colspan="4" class="empty">Loading catalog...</td>
+                    </tr>
+                  </tbody>
                 </table>
               </div>
             </div>
@@ -305,7 +993,10 @@
         <section id="sec-audit" class="sec-view hidden">
           <div class="panel">
             <div class="panel-head">
-              <div><h2 class="panel-title">Tamper-Evident Security Audit Trail</h2><div class="panel-sub">Latest 50 authenticated, authorization, and public booking events</div></div>
+              <div>
+                <h2 class="panel-title">Tamper-Evident Security Audit Trail</h2>
+                <div class="panel-sub">Latest 50 authenticated, authorization, and public booking events</div>
+              </div>
               <select id="audit-filter" class="sel">
                 <option value="all">All Events</option>
                 <option value="blocked">Blocked Attempts (401/403)</option>
@@ -314,8 +1005,20 @@
             </div>
             <div class="table-wrap">
               <table>
-                <thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Client IP</th><th>HTTP</th></tr></thead>
-                <tbody id="audit-tbody"><tr><td colspan="5" class="empty">Loading audit logs...</td></tr></tbody>
+                <thead>
+                  <tr>
+                    <th>Time</th>
+                    <th>Actor</th>
+                    <th>Action</th>
+                    <th>Client IP</th>
+                    <th>HTTP</th>
+                  </tr>
+                </thead>
+                <tbody id="audit-tbody">
+                  <tr>
+                    <td colspan="5" class="empty">Loading audit logs...</td>
+                  </tr>
+                </tbody>
               </table>
             </div>
           </div>
@@ -325,7 +1028,11 @@
         <section id="sec-privacy" class="sec-view hidden">
           <div class="panel">
             <div class="panel-head">
-              <div><h2 class="panel-title">DPDP Act 2023 &mdash; Patient Privacy Requests</h2><div class="panel-sub">Review &amp; resolve patient access, correction, consent withdrawal, and erasure requests</div></div>
+              <div>
+                <h2 class="panel-title">DPDP Act 2023 &mdash; Patient Privacy Requests</h2>
+                <div class="panel-sub">Review &amp; resolve patient access, correction, consent withdrawal, and erasure
+                  requests</div>
+              </div>
               <select id="priv-filter" class="sel">
                 <option value="all">All Requests</option>
                 <option value="submitted">Submitted</option>
@@ -336,8 +1043,21 @@
             </div>
             <div class="table-wrap">
               <table>
-                <thead><tr><th>Code</th><th>Patient ID</th><th>Type</th><th>Details</th><th>Status</th><th>Resolve</th></tr></thead>
-                <tbody id="priv-tbody"><tr><td colspan="6" class="empty">Loading privacy requests...</td></tr></tbody>
+                <thead>
+                  <tr>
+                    <th>Code</th>
+                    <th>Patient ID</th>
+                    <th>Type</th>
+                    <th>Details</th>
+                    <th>Status</th>
+                    <th>Resolve</th>
+                  </tr>
+                </thead>
+                <tbody id="priv-tbody">
+                  <tr>
+                    <td colspan="6" class="empty">Loading privacy requests...</td>
+                  </tr>
+                </tbody>
               </table>
             </div>
           </div>
@@ -347,15 +1067,21 @@
         <section id="sec-ops" class="sec-view hidden">
           <div class="panel">
             <div class="panel-head">
-              <div><h2 class="panel-title">SQLite WAL Backups &amp; Go-Live Preflight Readiness</h2><div class="panel-sub">SHA-256 verified online SQLite WAL backups + zero-secret production configuration checks</div></div>
+              <div>
+                <h2 class="panel-title">SQLite WAL Backups &amp; Go-Live Preflight Readiness</h2>
+                <div class="panel-sub">SHA-256 verified online SQLite WAL backups + zero-secret production configuration
+                  checks</div>
+              </div>
               <div style="display:flex;gap:8px;align-items:center">
                 <span id="admin-preflight-badge" class="badge b-teal">CHECKING</span>
                 <button type="button" id="admin-run-backup-btn" class="btn-gold">+ Create Verified WAL Backup</button>
               </div>
             </div>
             <div class="panel-body">
-              <div id="ops-backup-meta" style="font-size:12.5px;font-family:monospace;color:#00768A;margin-bottom:14px">Loading backup telemetry...</div>
-              <div id="admin-preflight-list" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px"></div>
+              <div id="ops-backup-meta" style="font-size:12.5px;font-family:monospace;color:#00768A;margin-bottom:14px">
+                Loading backup telemetry...</div>
+              <div id="admin-preflight-list"
+                style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px"></div>
             </div>
           </div>
         </section>
@@ -363,12 +1089,20 @@
         <!-- SECTION 8B: MY ADMIN PASSWORD & TOTP MFA -->
         <section id="sec-security" class="sec-view hidden">
           <div class="panel">
-            <div class="panel-head"><div><h2 class="panel-title">Change Admin Login Password</h2><div class="panel-sub">Rotate your own primary Admin password anytime</div></div></div>
+            <div class="panel-head">
+              <div>
+                <h2 class="panel-title">Change Admin Login Password</h2>
+                <div class="panel-sub">Rotate your own primary Admin password anytime</div>
+              </div>
+            </div>
             <div class="panel-body">
               <form id="admin-change-pw-form" class="form-grid" style="max-width:680px">
-                <div class="fld"><label for="adm-cp-cur">Current Password</label><input id="adm-cp-cur" type="password" required class="inp" style="width:100%" /></div>
-                <div class="fld"><label for="adm-cp-new">New Password (8+)</label><input id="adm-cp-new" type="password" required minlength="8" class="inp" style="width:100%" /></div>
-                <div class="fld"><label for="adm-cp-cnf">Confirm New Password</label><input id="adm-cp-cnf" type="password" required minlength="8" class="inp" style="width:100%" /></div>
+                <div class="fld"><label for="adm-cp-cur">Current Password</label><input id="adm-cp-cur" type="password"
+                    required class="inp" style="width:100%" /></div>
+                <div class="fld"><label for="adm-cp-new">New Password (8+)</label><input id="adm-cp-new" type="password"
+                    required minlength="8" class="inp" style="width:100%" /></div>
+                <div class="fld"><label for="adm-cp-cnf">Confirm New Password</label><input id="adm-cp-cnf"
+                    type="password" required minlength="8" class="inp" style="width:100%" /></div>
                 <div><button type="submit" class="btn-gold">Update Password</button></div>
               </form>
             </div>
@@ -376,20 +1110,29 @@
 
           <div class="panel" style="margin-top:16px">
             <div class="panel-head">
-              <div><h2 class="panel-title">Two-Factor Authenticator (RFC 6238 TOTP MFA)</h2><div class="panel-sub">Protect your Admin login with a single-use 6-digit authenticator code</div></div>
+              <div>
+                <h2 class="panel-title">Two-Factor Authenticator (RFC 6238 TOTP MFA)</h2>
+                <div class="panel-sub">Protect your Admin login with a single-use 6-digit authenticator code</div>
+              </div>
               <span id="adm-mfa-badge" class="badge b-amber">MFA OFF</span>
             </div>
             <div class="panel-body">
               <div style="margin-bottom:12px">
                 <button type="button" id="adm-mfa-setup-btn" class="btn-out">Generate New Authenticator Key</button>
               </div>
-              <div id="adm-mfa-setup-box" class="hidden" style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;padding:12px;margin-bottom:12px;font-size:12.5px">
-                <div><strong>Manual Setup Secret:</strong> <code id="adm-mfa-secret" style="color:#00768A;font-weight:800"></code></div>
-                <div style="margin-top:4px;word-break:break-all;color:#475569"><strong>URI:</strong> <code id="adm-mfa-uri"></code></div>
+              <div id="adm-mfa-setup-box" class="hidden"
+                style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;padding:12px;margin-bottom:12px;font-size:12.5px">
+                <div><strong>Manual Setup Secret:</strong> <code id="adm-mfa-secret"
+                    style="color:#00768A;font-weight:800"></code></div>
+                <div style="margin-top:4px;word-break:break-all;color:#475569"><strong>URI:</strong> <code
+                    id="adm-mfa-uri"></code></div>
               </div>
               <form id="adm-mfa-form" class="form-grid" style="max-width:680px">
-                <div class="fld"><label for="adm-mfa-pass">Current Password</label><input id="adm-mfa-pass" type="password" required class="inp" style="width:100%" /></div>
-                <div class="fld"><label for="adm-mfa-code">6-Digit Code</label><input id="adm-mfa-code" type="text" required pattern="[0-9]{6}" maxlength="6" placeholder="123456" class="inp" style="width:100%" /></div>
+                <div class="fld"><label for="adm-mfa-pass">Current Password</label><input id="adm-mfa-pass"
+                    type="password" required class="inp" style="width:100%" /></div>
+                <div class="fld"><label for="adm-mfa-code">6-Digit Code</label><input id="adm-mfa-code" type="text"
+                    required pattern="[0-9]{6}" maxlength="6" placeholder="123456" class="inp" style="width:100%" />
+                </div>
                 <div><button type="submit" id="adm-mfa-toggle-btn" class="btn-gold">Enable TOTP MFA</button></div>
               </form>
               <div id="adm-mfa-msg" style="font-size:12px;font-family:monospace;color:#00768A"></div>
@@ -403,7 +1146,8 @@
   <!-- Admin Command Palette (Ctrl+K) -->
   <div id="cmd-modal" class="hidden cmd-bg">
     <div class="cmd-box">
-      <input type="text" id="cmd-input" class="cmd-inp" placeholder="Jump to Admin section or action (Esc to close)..." />
+      <input type="text" id="cmd-input" class="cmd-inp"
+        placeholder="Jump to Admin section or action (Esc to close)..." />
       <div id="cmd-list" class="cmd-list"></div>
     </div>
   </div>
@@ -572,7 +1316,7 @@
       function loadUsers() {
         fetch('/api/admin/users').then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
           if (d && Array.isArray(d.staff_users)) { allStaffUsers = d.staff_users; renderStaffUsers(); }
-        }).catch(function () {});
+        }).catch(function () { });
       }
 
       function renderAppointments() {
@@ -668,7 +1412,7 @@
             document.getElementById('admin-user-pill').textContent = (me.username || 'ADMIN').toUpperCase();
             syncAdminMfaBadge(!!me.totp_enabled);
           }
-        }).catch(function () {});
+        }).catch(function () { });
 
         fetch('/api/admin/overview').then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
           if (!d || !d.overview) return;
@@ -685,7 +1429,7 @@
             var hd = document.getElementById('hol-date');
             if (hd && !hd.value) { hd.min = o.date_ist; hd.value = o.date_ist; }
           }
-        }).catch(function () {});
+        }).catch(function () { });
 
         fetch('/api/admin/metrics').then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
           if (!d || !d.metrics) return;
@@ -694,7 +1438,7 @@
           document.getElementById('m-5xx').textContent = m.status_5xx || 0;
           var jobs = m.background_jobs || {};
           document.getElementById('m-jobs').textContent = (jobs.completed || 0) + ' done / ' + (jobs.pending || 0) + ' pending';
-        }).catch(function () {});
+        }).catch(function () { });
 
         loadUsers();
 
@@ -702,16 +1446,16 @@
           if (!d) return;
           allAppointments = d.appointments || [];
           renderAppointments();
-        }).catch(function () {});
+        }).catch(function () { });
 
         fetch('/api/staff/holidays').then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
           var hols = (d && d.holidays) || [];
           document.getElementById('admin-holidays-list').innerHTML = hols.length
             ? hols.map(function (h) {
-                return '<div style="display:flex;justify-content:space-between;padding:10px 12px;border-radius:10px;background:#f8fafc;border:1px solid #e2e8f0"><span><strong>' + esc(h.doctor_name || h.doctor_username) + '</strong> &bull; ' + esc(h.reason) + '</span><span style="font-family:monospace;color:#b45309">' + esc(h.holiday_date) + '</span></div>';
-              }).join('')
+              return '<div style="display:flex;justify-content:space-between;padding:10px 12px;border-radius:10px;background:#f8fafc;border:1px solid #e2e8f0"><span><strong>' + esc(h.doctor_name || h.doctor_username) + '</strong> &bull; ' + esc(h.reason) + '</span><span style="font-family:monospace;color:#b45309">' + esc(h.holiday_date) + '</span></div>';
+            }).join('')
             : '<div class="empty">No upcoming holidays scheduled.</div>';
-        }).catch(function () {});
+        }).catch(function () { });
 
         fetch('/api/pharmacy/reports').then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
           if (!d || !d.report) return;
@@ -721,7 +1465,7 @@
           document.getElementById('ph-purchases').textContent = '\u20B9' + (r.total_purchases_inr || 0);
           document.getElementById('ph-margin').textContent = '\u20B9' + (r.net_margin_inr || 0);
           document.getElementById('ph-low').textContent = r.low_stock_items || 0;
-        }).catch(function () {});
+        }).catch(function () { });
 
         fetch('/api/lab/catalog').then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
           var tbody = document.getElementById('lab-tbody');
@@ -729,17 +1473,17 @@
           tbody.innerHTML = items.length ? items.map(function (c) {
             return '<tr><td><strong>' + esc(c.catalog_code) + '</strong></td><td>' + esc(c.test_name) + '</td><td>' + esc(c.category) + '</td><td><strong>&#8377;' + esc(c.default_price_inr) + '</strong></td></tr>';
           }).join('') : '<tr><td colspan="4" class="empty">No lab tests configured yet.</td></tr>';
-        }).catch(function () {});
+        }).catch(function () { });
 
         fetch('/api/admin/audit').then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
           allAuditLogs = (d && d.audit_logs) || [];
           renderAuditLogs();
-        }).catch(function () {});
+        }).catch(function () { });
 
         fetch('/api/admin/privacy-requests').then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
           allPrivacyReqs = (d && d.privacy_requests) || [];
           renderPrivacyReqs();
-        }).catch(function () {});
+        }).catch(function () { });
 
         fetch('/api/admin/preflight').then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
           if (!d || !d.preflight) return;
@@ -756,7 +1500,7 @@
             var cls = c.level === 'pass' ? 'b-green' : (c.level === 'fail' ? 'b-red' : 'b-amber');
             return '<div style="padding:10px 12px;border-radius:10px;background:#f8fafc;border:1px solid #e2e8f0"><div style="display:flex;justify-content:space-between;align-items:center;gap:6px"><strong>' + esc(c.label) + '</strong><span class="badge ' + cls + '">' + esc(c.level) + '</span></div><div style="font-size:12px;color:#475569;margin-top:4px">' + esc(c.detail) + '</div></div>';
           }).join('');
-        }).catch(function () {});
+        }).catch(function () { });
       }
 
       document.getElementById('admin-run-backup-btn').addEventListener('click', function () {
@@ -878,4 +1622,5 @@
     })();
   </script>
 </body>
+
 </html>

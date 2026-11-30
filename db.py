@@ -164,7 +164,7 @@ class HospitalDB:
     def list_departments(self) -> List[Dict[str, Any]]:
         with self._connect() as conn:
             rows = conn.execute(
-                "SELECT id, code, name, tag, description FROM departments WHERE active = 1 ORDER BY id ASC"
+                "SELECT id, code, name, tag, description FROM departments WHERE active = 1 ORDER BY id ASC LIMIT 50"
             ).fetchall()
             return [dict(r) for r in rows]
 
@@ -178,12 +178,13 @@ class HospitalDB:
                 JOIN departments dep ON dep.code = d.department_code
                 WHERE d.active = 1
                 ORDER BY d.id ASC
+                LIMIT 100
                 """
             ).fetchall()
             return [dict(r) for r in rows]
 
     def seed_default_staff(self, staff_passwords: Dict[str, str]) -> None:
-        """Seed default hospital staff accounts using passwords from environment variables."""
+        """Seed default active hospital staff accounts using passwords from environment variables."""
         staff_records = [
             ("admin", "Hospital Administrator", "admin", "Administration"),
             ("dr_rohan", "Dr. Rohan Patil", "doctor", "Orthopaedics"),
@@ -192,8 +193,6 @@ class HospitalDB:
             ("dr_snehal", "Dr. Snehal Patil", "doctor", "General Medicine"),
             ("reception", "Front Desk Reception", "receptionist", "Front Desk"),
             ("nurse", "Ward Nurse", "nurse", "Nursing"),
-            ("pharmacist", "Shiv Medical Pharmacist", "pharmacist", "Pharmacy"),
-            ("lab_tech", "Pathology Lab Technician", "lab_tech", "Laboratory"),
             ("billing_desk", "Hospital Billing Officer", "billing", "Billing & Accounts"),
         ]
         now = int(time.time())
@@ -1266,6 +1265,7 @@ class HospitalDB:
                 JOIN appointments a ON a.id = p.appointment_id
                 WHERE p.patient_code = ? OR a.mobile = ?
                 ORDER BY p.id DESC
+                LIMIT 100
                 """,
                 (patient_code, mobile),
             ).fetchall()
@@ -2071,6 +2071,7 @@ class HospitalDB:
                 FROM users
                 WHERE role != 'patient'
                 ORDER BY id ASC
+                LIMIT 200
                 """
             ).fetchall()
             return [dict(r) for r in rows]
@@ -2196,6 +2197,8 @@ class HospitalDB:
         self, username: str, full_name: str, role: str, department: str, password: str
     ) -> Optional[Dict[str, Any]]:
         """Create an individual staff login account with its own scrypt password hash."""
+        if role in ("pharmacist", "lab_tech"):
+            return None
         now = int(time.time())
         pw_hash = hash_password(password)
         with self._connect() as conn:
@@ -2263,6 +2266,7 @@ class HospitalDB:
                 LEFT JOIN doctors d ON d.username = a.doctor_username
                 WHERE b.active = 1
                 ORDER BY b.id ASC
+                LIMIT 200
                 """
             ).fetchall()
             beds: List[Dict[str, Any]] = []

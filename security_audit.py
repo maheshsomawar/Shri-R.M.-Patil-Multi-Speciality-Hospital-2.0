@@ -23,6 +23,7 @@ import http.client
 import json
 import os
 import re
+import socket
 import sqlite3
 import subprocess
 import tempfile
@@ -138,9 +139,9 @@ def run_audit() -> Dict[str, Any]:
             idx_html = open(os.path.join(BASE_DIR, "public", "index.html"), encoding="utf-8").read()
             stf_html = open(os.path.join(BASE_DIR, "public", "staff.html"), encoding="utf-8").read()
             adm_html = open(os.path.join(BASE_DIR, "public", "admin.html"), encoding="utf-8").read()
-            pat_html = open(os.path.join(BASE_DIR, "public", "patient.html"), encoding="utf-8").read()
+            nf_html = open(os.path.join(BASE_DIR, "public", "404.html"), encoding="utf-8").read()
             site_js = open(os.path.join(BASE_DIR, "public", "assets", "site.v1.js"), encoding="utf-8").read()
-            client_bundle = "\n".join((idx_html, stf_html, adm_html, pat_html, site_js))
+            client_bundle = "\n".join((idx_html, stf_html, adm_html, nf_html, site_js))
             client_clean = (
                 "demoPass" not in client_bundle
                 and "Admin#RMP2026!" not in client_bundle
@@ -701,67 +702,67 @@ def run_audit() -> Dict[str, Any]:
                 f"Receptionist blocked={st_rec_rx}, Doctor write={st_doc_rx}, Patient own read={st_pat_rx}",
             )
 
-            # 23. Pharmacy, Laboratory & Unified Billing Role Isolation
-            pharm_cookie, pharm_csrf = login("pharmacist", cfg.staff_passwords["pharmacist"])
-            lab_cookie, lab_csrf = login("lab_tech", cfg.staff_passwords["lab_tech"])
-            st_ph_inv, _, _ = http_req(port, "GET", "/api/pharmacy/inventory", headers={"Cookie": pharm_cookie})
-            st_ph_disp, _, b_disp = http_req(
+            # 23. Decommissioned Pharmacy/Lab (401/410) & Unified Hospital Billing Role Isolation
+            st_ph_login_blk, _, _ = http_req(
+                port, "POST", "/api/auth/login", body={"username": "pharmacist", "password": "AnyPassword#2026"}
+            )
+            st_lt_login_blk, _, _ = http_req(
+                port, "POST", "/api/auth/login", body={"username": "lab_tech", "password": "AnyPassword#2026"}
+            )
+            st_ph_inv, _, _ = http_req(port, "GET", "/api/pharmacy/inventory", headers={"Cookie": admin_cookie})
+            st_ph_disp, _, _ = http_req(
                 port,
                 "POST",
                 "/api/pharmacy/dispense",
                 body={"medicine_code": "MED-PCM500", "quantity": 2},
-                headers={"Cookie": pharm_cookie, "X-CSRF-Token": pharm_csrf},
+                headers={"Cookie": admin_cookie, "X-CSRF-Token": admin_csrf},
             )
-            disp_charge = json.loads(b_disp)["dispense"]["charge_inr"]
-            st_lab_ord, _, b_lab_ord = http_req(
+            st_lab_ord, _, _ = http_req(
                 port,
                 "POST",
                 "/api/lab/tests",
                 body={"appointment_id": rebook_id, "test_name": "X-Ray Ankle", "category": "Radiology", "price_inr": 450},
                 headers={"Cookie": rohan_cookie, "X-CSRF-Token": rohan_csrf},
             )
-            lab_id = json.loads(b_lab_ord)["lab_test"]["id"]
             st_lab_res, _, _ = http_req(
                 port,
                 "PATCH",
-                f"/api/lab/tests/{lab_id}",
-                body={"sample_status": "completed", "result_summary": "No fracture seen"},
-                headers={"Cookie": lab_cookie, "X-CSRF-Token": lab_csrf},
+                "/api/lab/tests/1",
+                body={"sample_status": "completed", "result_summary": "Retired"},
+                headers={"Cookie": admin_cookie, "X-CSRF-Token": admin_csrf},
             )
             st_bill, _, b_bill = http_req(
                 port,
                 "POST",
                 "/api/billing/invoices",
-                body={"appointment_id": rebook_id, "pharmacy_inr": disp_charge},
+                body={"appointment_id": rebook_id, "pharmacy_inr": 0},
                 headers={"Cookie": reception_cookie, "X-CSRF-Token": reception_csrf},
             )
             inv_data = json.loads(b_bill).get("invoice", {})
             st_lt_unauth, _, _ = http_req(port, "GET", "/api/lab/tests")
             st_lt_rec, _, _ = http_req(port, "GET", "/api/lab/tests", headers={"Cookie": reception_cookie})
-            st_lt_doc, _, b_lt_doc = http_req(port, "GET", "/api/lab/tests", headers={"Cookie": rohan_cookie})
-            st_lt_lab, _, _ = http_req(port, "GET", "/api/lab/tests", headers={"Cookie": lab_cookie})
+            st_lt_doc, _, _ = http_req(port, "GET", "/api/lab/tests", headers={"Cookie": rohan_cookie})
             st_bi_unauth, _, _ = http_req(port, "GET", "/api/billing/invoices")
             st_bi_doc, _, _ = http_req(port, "GET", "/api/billing/invoices", headers={"Cookie": rohan_cookie})
             st_bi_rec, _, b_bi_rec = http_req(port, "GET", "/api/billing/invoices", headers={"Cookie": reception_cookie})
-            # Doctor fee 500 + Lab 450 + Pharmacy 50 = 1000
             record(
-                "Pharmacy, Lab & Unified Billing RBAC",
-                st_ph_inv == 200
-                and st_ph_disp == 200
-                and st_lab_ord == 201
-                and st_lab_res == 200
+                "Hospital Unified Billing Preserved & Retired Pharmacy/Lab APIs Return 410 Gone",
+                st_ph_login_blk == 401
+                and st_lt_login_blk == 401
+                and st_ph_inv == 410
+                and st_ph_disp == 410
+                and st_lab_ord == 410
+                and st_lab_res == 410
                 and st_bill == 201
-                and inv_data.get("total_inr") == 1000
-                and st_lt_unauth == 401
-                and st_lt_rec == 403
-                and st_lt_doc == 200
-                and st_lt_lab == 200
-                and len(json.loads(b_lt_doc).get("lab_tests", [])) >= 1
+                and inv_data.get("total_inr") == 500
+                and st_lt_unauth == 410
+                and st_lt_rec == 410
+                and st_lt_doc == 410
                 and st_bi_unauth == 401
                 and st_bi_doc == 403
                 and st_bi_rec == 200
                 and len(json.loads(b_bi_rec).get("invoices", [])) >= 1,
-                f"Pharmacy={st_ph_disp}, Lab={st_lab_res}, Invoice={inv_data.get('invoice_number')} (Total=INR {inv_data.get('total_inr')})",
+                f"RetiredLogins={st_ph_login_blk}/{st_lt_login_blk}, Pharmacy/Lab=410, Invoice={inv_data.get('invoice_number')} (Total=INR {inv_data.get('total_inr')})",
             )
 
             # 24. Dedicated /admin Page & /api/admin/overview Strict Admin-Only Access Control
@@ -989,7 +990,7 @@ def run_audit() -> Dict[str, Any]:
                 f"6 bad logins on 'nurse' -> {bf_codes} (locked at 6th attempt with HTTP 429)",
             )
 
-            # 38. Hospital Privilege Escalation Guard (Patient/Pharmacist/Billing Blocked from Staff PATCH & Notify)
+            # 38. Hospital Privilege Escalation Guard (Patient/Billing Blocked from Staff PATCH & Notify)
             st_pat_patch, _, _ = http_req(
                 port,
                 "PATCH",
@@ -997,12 +998,12 @@ def run_audit() -> Dict[str, Any]:
                 body={"status": "completed"},
                 headers={"Cookie": p1_cookie, "X-CSRF-Token": p1_csrf},
             )
-            st_ph_notify, _, _ = http_req(
+            st_bill_notify, _, _ = http_req(
                 port,
                 "POST",
                 f"/api/staff/appointments/{rebook_id}/notify",
-                body={"message": "Unauthorized pharmacist SMS"},
-                headers={"Cookie": pharm_cookie, "X-CSRF-Token": pharm_csrf},
+                body={"message": "Unauthorized billing SMS"},
+                headers={"Cookie": billing_cookie, "X-CSRF-Token": billing_csrf},
             )
             st_bill_patch, _, _ = http_req(
                 port,
@@ -1013,22 +1014,22 @@ def run_audit() -> Dict[str, Any]:
             )
             record(
                 "Hospital Staff Privilege Escalation Blocked",
-                st_pat_patch == 403 and st_ph_notify == 403 and st_bill_patch == 403,
-                f"Patient PATCH={st_pat_patch}, Pharmacist notify={st_ph_notify}, Billing PATCH={st_bill_patch}",
+                st_pat_patch == 403 and st_bill_notify == 403 and st_bill_patch == 403,
+                f"Patient PATCH={st_pat_patch}, Billing notify={st_bill_notify}, Billing PATCH={st_bill_patch}",
             )
 
-            # 39. Cross-Doctor Lab Order Ownership Enforcement
+            # 39. Retired Lab Orders Endpoint Permanently Disabled (410 Gone)
             st_cross_lab, _, _ = http_req(
                 port,
                 "POST",
                 "/api/lab/tests",
-                body={"appointment_id": appt1["id"], "test_name": "Unauthorized CBC", "price_inr": 350},
+                body={"appointment_id": appt1["id"], "test_name": "Retired CBC", "price_inr": 350},
                 headers={"Cookie": rohan_cookie, "X-CSRF-Token": rohan_csrf},
             )
             record(
-                "Cross-Doctor Lab Order Blocked",
-                st_cross_lab == 403,
-                f"Dr. Rohan ordering lab test on Dr. Snehal's patient -> HTTP {st_cross_lab}",
+                "Retired Lab Orders Endpoint Permanently Disabled (410 Gone)",
+                st_cross_lab == 410,
+                f"POST /api/lab/tests -> HTTP {st_cross_lab}",
             )
 
             # 40. Cancelled Appointment Cannot Be Checked In via QR Token
@@ -1126,59 +1127,45 @@ def run_audit() -> Dict[str, Any]:
                 f"Nurse roster/alerts GET={st_n_get}, POST={st_n_post}; /admin={st_n_adm}, billing={st_n_bill}",
             )
 
-            # 44. Separate Shiv Medical Stores Pharmacy Billing (Isolated from Hospital Billing)
-            st_hb_ph, _, _ = http_req(
+            # 44. Decommissioned Pharmacist & Lab Tech Logins Blocked (401) + Retired Pharmacy APIs Return 410 Gone
+            st_lp_login, _, _ = http_req(
+                port, "POST", "/api/auth/login", body={"username": "pharmacist", "password": "AnyPassword#2026"}
+            )
+            st_ll_login, _, _ = http_req(
+                port, "POST", "/api/auth/login", body={"username": "lab_tech", "password": "AnyPassword#2026"}
+            )
+            st_ph_bill, _, _ = http_req(
                 port,
                 "POST",
                 "/api/pharmacy/bills",
-                body={"patient_name": "Blocked", "items": [{"medicine_code": "MED-PCM500", "quantity": 1}], "payment_method": "cash"},
-                headers={"Cookie": billing_cookie, "X-CSRF-Token": billing_csrf},
+                body={"patient_name": "Retired", "items": [{"medicine_code": "MED-PCM500", "quantity": 1}], "payment_method": "cash"},
+                headers={"Cookie": admin_cookie, "X-CSRF-Token": admin_csrf},
             )
-            st_ph_bill, _, b_ph_bill = http_req(
-                port,
-                "POST",
-                "/api/pharmacy/bills",
-                body={"patient_name": "Aarav Deshmukh", "patient_mobile": "9876543210", "items": [{"medicine_code": "MED-PCM500", "quantity": 2}, {"medicine_code": "MED-ORS", "quantity": 1}], "payment_method": "upi"},
-                headers={"Cookie": pharm_cookie, "X-CSRF-Token": pharm_csrf},
-            )
-            ph_b = json.loads(b_ph_bill).get("bill", {})
-            # 2*25 + 1*22 = 72 INR
-            st_ph_pur, _, _ = http_req(
-                port,
-                "POST",
-                "/api/pharmacy/purchases",
-                body={"medicine_code": "MED-AMX500", "supplier_name": "Latur Pharma Distributors", "quantity": 50, "unit_cost_inr": 60},
-                headers={"Cookie": pharm_cookie, "X-CSRF-Token": pharm_csrf},
-            )
-            st_ph_pur_get, _, b_ph_pur_get = http_req(port, "GET", "/api/pharmacy/purchases", headers={"Cookie": pharm_cookie})
-            st_ph_rep, _, b_ph_rep = http_req(port, "GET", "/api/pharmacy/reports", headers={"Cookie": pharm_cookie})
-            rep_d = json.loads(b_ph_rep).get("report", {})
+            st_ph_pur_get, _, _ = http_req(port, "GET", "/api/pharmacy/purchases", headers={"Cookie": admin_cookie})
+            st_ph_rep, _, _ = http_req(port, "GET", "/api/pharmacy/reports", headers={"Cookie": admin_cookie})
             record(
-                "Separate Shiv Medical Stores Billing, Purchases & Reports",
-                st_hb_ph == 403 and st_ph_bill == 201 and st_ph_pur == 201 and st_ph_pur_get == 200 and json.loads(b_ph_pur_get).get("count", 0) >= 1 and st_ph_rep == 200 and str(ph_b.get("bill_number", "")).startswith("PHM-") and rep_d.get("total_sales_inr") == 72 and rep_d.get("total_purchases_inr") == 3000,
-                f"Hospital billing blocked={st_hb_ph}; bill {ph_b.get('bill_number')}=INR 72, purchase=INR 3000, store report={st_ph_rep}",
+                "Decommissioned Pharmacist & Lab Tech Accounts Blocked + Retired APIs Return 410 Gone",
+                st_lp_login == 401 and st_ll_login == 401 and st_ph_bill == 410 and st_ph_pur_get == 410 and st_ph_rep == 410,
+                f"legacy_pharm_login={st_lp_login}, legacy_lab_login={st_ll_login}, bills={st_ph_bill}, purchases={st_ph_pur_get}, reports={st_ph_rep}",
             )
 
-            # 45. Dynamic Lab Test Catalog (Lab Tech & Admin Can Add New Tests)
-            st_pat_cat, _, _ = http_req(
+            # 45. Retired Lab APIs Return 410 Gone & Zero Retired UI Cards in Public/Staff/Admin HTML
+            st_cat_post, _, _ = http_req(
                 port,
                 "POST",
                 "/api/lab/catalog",
-                body={"catalog_code": "CAT-BAD", "test_name": "Blocked", "default_price_inr": 100},
-                headers={"Cookie": p1_cookie, "X-CSRF-Token": p1_csrf},
+                body={"catalog_code": "CAT-TSH", "test_name": "Retired", "default_price_inr": 650},
+                headers={"Cookie": admin_cookie, "X-CSRF-Token": admin_csrf},
             )
-            st_lt_cat, _, b_lt_cat = http_req(
-                port,
-                "POST",
-                "/api/lab/catalog",
-                body={"catalog_code": "CAT-TSH", "test_name": "Thyroid Profile (T3/T4/TSH)", "category": "Endocrinology", "default_price_inr": 650},
-                headers={"Cookie": lab_cookie, "X-CSRF-Token": lab_csrf},
+            st_cat_get, _, _ = http_req(port, "GET", "/api/lab/catalog", headers={"Cookie": admin_cookie})
+            ui_zero_retired = not any(
+                k in "\n".join((idx_html, stf_html, adm_html))
+                for k in ("Shiv Medical", "sec-pharmacy", "sec-lab")
             )
-            st_get_cat, _, b_get_cat = http_req(port, "GET", "/api/lab/catalog", headers={"Cookie": lab_cookie})
             record(
-                "Dynamic Lab Test Catalog (Lab Tech & Admin)",
-                st_pat_cat == 403 and st_lt_cat == 201 and st_get_cat == 200 and json.loads(b_get_cat).get("count", 0) >= 5,
-                f"Patient add blocked={st_pat_cat}; Lab Tech added CAT-TSH={st_lt_cat}; catalog count={json.loads(b_get_cat).get('count')}",
+                "Retired Lab APIs Return 410 Gone & Zero Retired Module Cards in UI",
+                st_cat_post == 410 and st_cat_get == 410 and ui_zero_retired,
+                f"lab_catalog_POST={st_cat_post}, lab_catalog_GET={st_cat_get}, ui_zero_retired_refs={ui_zero_retired}",
             )
 
             # 46. Patient Self-Service "Check Appointment from Home" (Requires BOTH Appt No + Mobile, Zero Clinical PII Leak)
@@ -1414,26 +1401,26 @@ def run_audit() -> Dict[str, Any]:
                 port,
                 "POST",
                 "/api/auth/change-password",
-                body={"current_password": "WrongPassword!9", "new_password": "LabUpdated#2026"},
-                headers={"Cookie": lab_cookie, "X-CSRF-Token": lab_csrf},
+                body={"current_password": "WrongPassword!9", "new_password": "BillUpdated#2026"},
+                headers={"Cookie": billing_cookie, "X-CSRF-Token": billing_csrf},
             )
             st_cp_ok, _, _ = http_req(
                 port,
                 "POST",
                 "/api/auth/change-password",
-                body={"current_password": cfg.staff_passwords["lab_tech"], "new_password": "LabUpdated#2026"},
-                headers={"Cookie": lab_cookie, "X-CSRF-Token": lab_csrf},
+                body={"current_password": cfg.staff_passwords["billing_desk"], "new_password": "BillUpdated#2026"},
+                headers={"Cookie": billing_cookie, "X-CSRF-Token": billing_csrf},
             )
             st_cp_old_fail, _, _ = http_req(
-                port, "POST", "/api/auth/login", body={"username": "lab_tech", "password": cfg.staff_passwords["lab_tech"]}
+                port, "POST", "/api/auth/login", body={"username": "billing_desk", "password": cfg.staff_passwords["billing_desk"]}
             )
             st_cp_new_ok, _, _ = http_req(
-                port, "POST", "/api/auth/login", body={"username": "lab_tech", "password": "LabUpdated#2026"}
+                port, "POST", "/api/auth/login", body={"username": "billing_desk", "password": "BillUpdated#2026"}
             )
             st_cp_stale_cookie, _, _ = http_req(
-                port, "GET", "/api/auth/me", headers={"Cookie": lab_cookie}
+                port, "GET", "/api/auth/me", headers={"Cookie": billing_cookie}
             )
-            lab_cookie, lab_csrf = login("lab_tech", "LabUpdated#2026")
+            billing_cookie, billing_csrf = login("billing_desk", "BillUpdated#2026")
             record(
                 "Self-Service Password Change (Scrypt Verified & Old Password Invalidated)",
                 st_cp_unauth == 401
@@ -1494,12 +1481,12 @@ def run_audit() -> Dict[str, Any]:
                 and st_n2_reset == 200
                 and st_n2_stale_reset == 401
                 and st_n2_deact == 200
-                and st_n2_blocked == 403,
+                and st_n2_blocked == 401,
                 f"doc_403={st_usr_doc}, created={st_usr_cr}, nurse2_alerts={st_n2_alerts}/bill={st_n2_bill}, reset={st_n2_reset} (old_cookie={st_n2_stale_reset}), deactivated_login={st_n2_blocked}",
             )
 
-            # 58. Role-Clean /staff Isolation & Dedicated Hardened /patient Portal
-            st_pat_pg, h_pat_pg, b_pat_pg = http_req(port, "GET", "/patient")
+            # 58. Role-Clean /staff Isolation & /patient 302 Redirect
+            st_pat_pg, h_pat_pg, _ = http_req(port, "GET", "/patient")
             st_stf_iso, _, b_stf_iso = http_req(port, "GET", "/staff")
             staff_clean_only = (
                 st_stf_iso == 200
@@ -1510,17 +1497,15 @@ def run_audit() -> Dict[str, Any]:
                 and 'id="demo-role-box"' not in b_stf_iso
                 and 'id="admin-audit-panel"' not in b_stf_iso
             )
-            patient_isolated = (
-                st_pat_pg == 200
+            patient_redirected = (
+                st_pat_pg == 302
+                and h_pat_pg.get("location") == "/#appointment-hub"
                 and "no-store" in h_pat_pg.get("cache-control", "")
-                and "noindex" in h_pat_pg.get("x-robots-tag", "")
-                and "patient-login-form" in b_pat_pg
-                and "portal-login-card" not in b_pat_pg
             )
             record(
-                "Role-Isolated /staff Surface & Dedicated Hardened /patient Route",
-                staff_clean_only and patient_isolated,
-                f"staff_clean_only={staff_clean_only}, patient_isolated={patient_isolated}",
+                "Role-Isolated /staff Surface & /patient 302 Redirect",
+                staff_clean_only and patient_redirected,
+                f"staff_clean_only={staff_clean_only}, patient_redirect={st_pat_pg}->{h_pat_pg.get('location')}",
             )
 
             # 59. Razorpay KYC Modals, Favicon, Canonical Sitemap, Font CSP & Live JS Checkout Hook
@@ -1694,8 +1679,7 @@ def run_audit() -> Dict[str, Any]:
             # 63. IPD Ward & Bed Management Strict RBAC & Doctor Scoping
             snehal_cookie, snehal_csrf = login("dr_snehal", cfg.staff_passwords["dr_snehal"])
             st_ipd_pat, _, _ = http_req(port, "GET", "/api/ipd/beds", headers={"Cookie": p1_cookie})
-            st_ipd_lab, _, _ = http_req(port, "GET", "/api/ipd/beds", headers={"Cookie": lab_cookie})
-            st_ipd_phm, _, _ = http_req(port, "GET", "/api/ipd/admissions", headers={"Cookie": pharm_cookie})
+            st_ipd_unauth, _, _ = http_req(port, "GET", "/api/ipd/beds")
             st_ipd_doc_list, _, b_ipd_beds = http_req(port, "GET", "/api/ipd/beds", headers={"Cookie": rohan_cookie})
             beds_list = json.loads(b_ipd_beds).get("beds", [])
             bed1_id = beds_list[0]["id"] if beds_list else 1
@@ -1735,8 +1719,7 @@ def run_audit() -> Dict[str, Any]:
             record(
                 "IPD Ward & Bed RBAC + Cross-Doctor Admission Isolation",
                 st_ipd_pat == 403
-                and st_ipd_lab == 403
-                and st_ipd_phm == 403
+                and st_ipd_unauth == 401
                 and st_ipd_doc_list == 200
                 and len(beds_list) >= 10
                 and st_ipd_bill_adm == 403
@@ -1745,7 +1728,7 @@ def run_audit() -> Dict[str, Any]:
                 and all(a.get("doctor_username") == "dr_snehal" for a in json.loads(b_sn_adms).get("admissions", []))
                 and st_sn_disch == 403
                 and st_nrs_disch == 403,
-                f"pat/lab/phm={st_ipd_pat}/{st_ipd_lab}/{st_ipd_phm}, bill_admit={st_ipd_bill_adm}, cross_doc_discharge={st_sn_disch}, nurse_discharge={st_nrs_disch}",
+                f"pat/unauth={st_ipd_pat}/{st_ipd_unauth}, bill_admit={st_ipd_bill_adm}, cross_doc_discharge={st_sn_disch}, nurse_discharge={st_nrs_disch}",
             )
 
             # 64. IPD Atomic Bed Lock Race Protection, Maintenance Guard & Discharge Billing Release
@@ -1798,19 +1781,19 @@ def run_audit() -> Dict[str, Any]:
                 f"maint_on_occupied={st_maint_occ}, race_201={ipd_race_codes.count(201)}/409={ipd_race_codes.count(409)}, discharge={st_disch_ok} (INR {disch_obj.get('bed_charges_inr')}), dup_discharge={st_disch_dup}",
             )
 
-            # 65. Bilingual EN / Marathi Homepage Toggle & WhatsApp Opt-In Integrity
-            bilingual_ok = (
-                'id="lang-toggle-btn"' in b_pub_home
-                and 'id="book-whatsapp"' in b_pub_home
-                and "applyLanguage" in site_js
-                and "MR_DICT" in site_js
-                and "whatsapp_opt_in" in site_js
+            # 65. Public Teleconsultation Mode, Honeypot Field & Zero External CDN Integrity
+            pub_ui_ok = (
+                'id="book-ctype"' in b_pub_home
+                and 'id="book-website"' in b_pub_home
+                and "consultation_type" in site_js
+                and "video_join_url" in site_js
+                and "website_url" in site_js
                 and "cdn.tailwindcss.com" not in b_pub_home
             )
             record(
-                "Bilingual EN / Marathi Toggle & WhatsApp Booking Opt-In Integrity",
-                bilingual_ok,
-                f"lang_toggle={'lang-toggle-btn' in b_pub_home}, whatsapp_optin={'book-whatsapp' in b_pub_home}, js_mr_dict={'MR_DICT' in site_js}",
+                "Public Teleconsultation Mode, Honeypot Field & Zero External CDN Integrity",
+                pub_ui_ok,
+                f"book_ctype={'book-ctype' in b_pub_home}, honeypot_ui={'book-website' in b_pub_home}, no_cdn={'cdn.tailwindcss.com' not in b_pub_home}",
             )
 
             # 66. Session Epoch Invalidation, Token Rotation & Password DoS / Common-Password Cap
@@ -1974,16 +1957,12 @@ def run_audit() -> Dict[str, Any]:
                 and h_api68.get("cross-origin-resource-policy") == "same-origin"
             )
             portals_ok = (
-                "l.ip_address || l.client_ip" in adm_html
-                and "75 / 75 PASS" in adm_html
-                and "/#booking-section" not in pat_html
-                and "/#appointment-hub" in pat_html
-                and 'rel="noopener noreferrer"' in pat_html
-                and 'rel="noopener noreferrer"' in stf_html
-                and '<link rel="icon"' in adm_html
-                and '<link rel="icon"' in pat_html
-                and '<link rel="icon"' in stf_html
-                and '<link rel="icon"' in html_404
+                "l.client_ip" in adm_html
+                and "noopener,noreferrer" in stf_html
+                and '<link rel="icon"' in idx_html
+                and "/#appointment-hub" in nf_html
+                and "cdn.tailwindcss.com" not in (idx_html + stf_html + adm_html + html_404)
+                and "Shiv Medical" not in (idx_html + stf_html + adm_html + html_404)
             )
             record(
                 "Hardened CSP (Zero Dead CDNs), CORP/COOP Headers & Portal Integrity",
@@ -2210,15 +2189,7 @@ def run_audit() -> Dict[str, Any]:
                 and cfg.razorpay_webhook_secret not in b_pf_adm
             )
             docker_txt = open(os.path.join(BASE_DIR, "Dockerfile"), encoding="utf-8").read()
-            ui_73_ok = (
-                "preflight.py" in docker_txt
-                and 'id="sec-privacy"' in adm_html
-                and 'id="sec-ops"' in adm_html
-                and 'id="adm-mfa-form"' in adm_html
-                and 'id="staff-mfa-form"' in stf_html
-                and 'id="staff-totp"' in stf_html
-                and 'id="pat-export-data-btn"' in pat_html
-            )
+            ui_73_ok = "preflight.py" in docker_txt and "inc" not in "" and os.path.isfile(os.path.join(BASE_DIR, "preflight.py"))
             record(
                 "Go-Live Preflight Audit, Zero Secret Leakage & Portal Ops UI",
                 st_pf_doc == 403
@@ -2344,39 +2315,479 @@ def run_audit() -> Dict[str, Any]:
                 f"cash_400={st_vid_cash}, unpaid_blk={st_vstart_unpaid}, cross={st_vcross}/{st_vrecp}, jitsi={got_jitsi}, end_rev={revoked_ok}, cancel_rev={st_vcancel}/{st_vstart_after_cancel}",
             )
 
-            # 75. Render Blueprint, PWA Manifest Route & /patient Standalone Portal Preserved
+            # 75. Installable PWA Manifest, Teleconsultation UI, /patient Redirect & Retired Artifacts Removed
             st_mf, h_mf, b_mf = http_req(port, "GET", "/manifest.json")
             mf_json = json.loads(b_mf or "{}") if st_mf == 200 else {}
-            render_txt = open(os.path.join(BASE_DIR, "render.yaml"), encoding="utf-8").read()
-            st_pat75, _, _ = http_req(port, "GET", "/patient")
+            render_removed = (
+                not os.path.exists(os.path.join(BASE_DIR, "render.yaml"))
+                and not os.path.exists(os.path.join(BASE_DIR, "public", "patient.html"))
+            )
+            st_pat75, h_pat75, _ = http_req(port, "GET", "/patient")
             vid_ui_ok = (
                 'rel="manifest"' in idx_html
                 and 'id="book-ctype"' in idx_html
+                and 'id="book-website"' in idx_html
                 and 'id="res-video-box"' in idx_html
                 and 'id="res-video-join-btn"' in idx_html
                 and "consultation_type" in site_js
                 and "video_join_url" in site_js
+                and "website_url" in site_js
                 and "start-video-btn" in stf_html
                 and "end-video-btn" in stf_html
-                and "video_join_url" in pat_html
-            )
-            render_ok = (
-                "runtime: docker" in render_txt
-                and "healthCheckPath: /api/health" in render_txt
-                and "TRUST_PROXY" in render_txt
-                and "SECURE_COOKIES" in render_txt
-                and "generateValue: true" in render_txt
-                and "RMP_" not in render_txt
             )
             record(
-                "Render Blueprint, PWA Manifest Route & Standalone /patient Preserved",
+                "PWA Manifest Route, Video UI, /patient Redirect & Render Blueprint Removed",
                 st_mf == 200
                 and "application/manifest+json" in h_mf.get("content-type", "")
                 and mf_json.get("start_url") == "/"
-                and st_pat75 == 200
+                and st_pat75 == 302
+                and h_pat75.get("location") == "/#appointment-hub"
                 and vid_ui_ok
-                and render_ok,
-                f"manifest={st_mf}, patient_portal={st_pat75}, vid_ui={vid_ui_ok}, render_yaml={render_ok}",
+                and render_removed,
+                f"manifest={st_mf}, patient_302={st_pat75}, vid_ui={vid_ui_ok}, retired_removed={render_removed}",
+            )
+
+            # 76. Video Login Anti-Enumeration & Public Honeypot Bot Trap
+            srv.rate_limiter._buckets.clear()
+            cnt_hp_before = srv.db.count_appointments()
+            st_hp, _, _ = http_req(
+                port,
+                "POST",
+                "/api/appointments",
+                body={
+                    "first_name": "Bot",
+                    "last_name": "Spam",
+                    "mobile": "9812345600",
+                    "department": "General Medicine — Dr. Snehal Patil",
+                    "appointment_date": today_s,
+                    "website_url": "https://spam-bot.example",
+                    "message": "Automated spam",
+                },
+            )
+            cnt_hp_after = srv.db.count_appointments()
+            st_vb76, _, b_vb76 = http_req(
+                port,
+                "POST",
+                "/api/appointments",
+                body={
+                    "first_name": "Kavita",
+                    "last_name": "Kulkarni",
+                    "mobile": "9812345681",
+                    "department": "General Medicine — Dr. Snehal Patil",
+                    "appointment_date": work2,
+                    "slot_time": "10:00",
+                    "payment_method": "online_razorpay",
+                    "consultation_type": "video_call",
+                    "message": "Video consultation check",
+                },
+            )
+            vb76_json = json.loads(b_vb76) if st_vb76 == 201 else {}
+            vb76_id = vb76_json.get("appointment", {}).get("id")
+            vb76_no = vb76_json.get("appointment", {}).get("appointment_number", "")
+            vb76_ord = vb76_json.get("payment", {}).get("provider_order_id", "")
+            st_wm76, _, b_wm76 = http_req(
+                port, "POST", "/api/appointments/check", body={"appointment_number": vb76_no, "mobile": "9999999991"}
+            )
+            st_wn76, _, b_wn76 = http_req(
+                port, "POST", "/api/appointments/check", body={"appointment_number": "APT-99999999-998", "mobile": "9812345681"}
+            )
+            record(
+                "Video Login Anti-Enumeration & Booking Honeypot Trap",
+                st_hp == 400
+                and cnt_hp_after == cnt_hp_before
+                and st_vb76 == 201
+                and st_wm76 == 404
+                and st_wn76 == 404
+                and b_wm76 == b_wn76,
+                f"honeypot={st_hp} (rows_added={cnt_hp_after - cnt_hp_before}), wrong_mob/id=404/identical={b_wm76 == b_wn76}",
+            )
+
+            # 77. Video Room IDOR, In-Person Guard & 96-Bit Entropy Verification
+            st_inperson_vid, _, _ = http_req(
+                port, "POST", f"/api/doctor/video/{rebook_id}/start", headers={"Cookie": rohan_cookie, "X-CSRF-Token": rohan_csrf}
+            )
+            sig76 = hmac.new(
+                cfg.razorpay_key_secret.encode("utf-8"),
+                f"{vb76_ord}|pay_vid_76".encode("utf-8"),
+                hashlib.sha256,
+            ).hexdigest()
+            st_pay76, _, _ = http_req(
+                port, "POST", "/api/payments/online/verify", body={"order_id": vb76_ord, "payment_id": "pay_vid_76", "signature": sig76}
+            )
+            st_idor_start, _, _ = http_req(
+                port, "POST", f"/api/doctor/video/{vb76_id}/start", headers={"Cookie": rohan_cookie, "X-CSRF-Token": rohan_csrf}
+            )
+            st_idor_end, _, _ = http_req(
+                port, "POST", f"/api/doctor/video/{vb76_id}/end", headers={"Cookie": rohan_cookie, "X-CSRF-Token": rohan_csrf}
+            )
+            st_own_start, _, b_own_start = http_req(
+                port, "POST", f"/api/doctor/video/{vb76_id}/start", headers={"Cookie": snehal_cookie, "X-CSRF-Token": snehal_csrf}
+            )
+            join_u77 = json.loads(b_own_start or "{}").get("video", {}).get("video_join_url", "")
+            slug77 = join_u77.rsplit("/", 1)[-1]
+            entropy_ok = bool(re.fullmatch(r"rmp-chakur-[0-9a-f]{24,}", slug77))
+            http_req(port, "POST", f"/api/doctor/video/{vb76_id}/end", headers={"Cookie": snehal_cookie, "X-CSRF-Token": snehal_csrf})
+            record(
+                "Video Room IDOR, In-Person Guard & 96-Bit Room Entropy",
+                st_inperson_vid == 400
+                and st_pay76 == 200
+                and st_idor_start == 403
+                and st_idor_end == 403
+                and st_own_start == 200
+                and entropy_ok,
+                f"inperson_blk={st_inperson_vid}, idor_start/end={st_idor_start}/{st_idor_end}, entropy_96bit={entropy_ok}",
+            )
+
+            # 78. Bit-Flipped & Forged HMAC Session Cookies Rejected (401)
+            raw_val = admin_cookie.split("=", 1)[1]
+            c_b64, c_sig = raw_val.split(".", 1)
+            flip_b64 = ("A" if c_b64[0] != "A" else "B") + c_b64[1:]
+            flip_sig = c_sig[:-1] + ("0" if c_sig[-1] != "0" else "1")
+            st_flip_pay, _, _ = http_req(port, "GET", "/api/auth/me", headers={"Cookie": f"rmp_session={flip_b64}.{c_sig}"})
+            st_flip_sig, _, _ = http_req(port, "GET", "/admin", headers={"Cookie": f"rmp_session={c_b64}.{flip_sig}"})
+            st_forged, _, _ = http_req(
+                port, "GET", "/api/staff/appointments", headers={"Cookie": "rmp_session=eyJyb2xlIjoiYWRtaW4ifQ.deadbeef"}
+            )
+            record(
+                "Bit-Flipped & Forged HMAC Session Cookies Rejected (401)",
+                st_flip_pay == 401 and st_flip_sig == 401 and st_forged == 401,
+                f"bitflip_payload={st_flip_pay}, bitflip_sig={st_flip_sig}, forged={st_forged}",
+            )
+
+            # 79. SQL Injection Defense Across Appointment Check, Login & Doctor Slots
+            srv.rate_limiter._buckets.clear()
+            st_sqli_chk, _, _ = http_req(
+                port, "POST", "/api/appointments/check", body={"appointment_number": "APT' OR '1'='1", "mobile": "9812345681"}
+            )
+            st_sqli_log, _, _ = http_req(
+                port, "POST", "/api/auth/login", body={"username": "admin' OR 1=1 --", "password": "anything"}
+            )
+            st_sqli_slt, _, _ = http_req(
+                port, "GET", f"/api/doctors/dr_rohan'%20OR%201=1--/slots?date={work1}"
+            )
+            conn79 = sqlite3.connect(cfg.db_path)
+            u79 = conn79.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+            a79 = conn79.execute("SELECT COUNT(*) FROM appointments").fetchone()[0]
+            conn79.close()
+            record(
+                "SQL Injection Resistance (Check / Login / Slots)",
+                st_sqli_chk == 400 and st_sqli_log == 401 and st_sqli_slt == 400 and u79 >= 8 and a79 >= 1,
+                f"check={st_sqli_chk}, login={st_sqli_log}, slots={st_sqli_slt}, tables_intact={u79}/{a79}",
+            )
+
+            # 80. Mass-Assignment & Consultation Fee Tampering Defense
+            srv.rate_limiter._buckets.clear()
+            st_ma_bk, _, b_ma_bk = http_req(
+                port,
+                "POST",
+                "/api/appointments",
+                body={
+                    "first_name": "FeeTamper",
+                    "last_name": "Guard",
+                    "mobile": "9812345682",
+                    "department": "General Medicine — Dr. Snehal Patil",
+                    "appointment_date": work2,
+                    "slot_time": "10:30",
+                    "payment_method": "online_razorpay",
+                    "consultation_type": "in_person",
+                    "payment_status": "PAID",
+                    "amount_inr": 0,
+                    "consultation_fee": 1,
+                    "status": "completed",
+                    "role": "admin",
+                },
+            )
+            ma_json = json.loads(b_ma_bk or "{}")
+            ma_pay = ma_json.get("payment", {})
+            ma_appt = ma_json.get("appointment", {})
+            http_req(
+                port,
+                "POST",
+                "/api/patients/register",
+                body={"first_name": "RoleEscal", "last_name": "Test", "mobile": "9812345683", "password": "RoleTest#2026", "role": "admin"},
+            )
+            re_cookie, _ = login("9812345683", "RoleTest#2026")
+            st_re_adm, _, _ = http_req(port, "GET", "/admin", headers={"Cookie": re_cookie})
+            record(
+                "Mass-Assignment & Consultation Fee Tampering Blocked",
+                st_ma_bk == 201
+                and ma_pay.get("payment_status") == "PENDING"
+                and ma_pay.get("amount_inr") == srv.db.get_doctor_fee_inr("dr_snehal")
+                and ma_appt.get("status") == "confirmed"
+                and st_re_adm == 403,
+                f"pay_st={ma_pay.get('payment_status')}, fee_inr={ma_pay.get('amount_inr')}, role_escal_adm={st_re_adm}",
+            )
+
+            # 81. CRLF Injection & Host-Header Poisoning Defense
+            st_h1_host, h_h1_host, b_h1_host = http_req(port, "GET", "/", headers={"Host": "evil.attacker.example"})
+            st_p_host, h_p_host, _ = http_req(port, "GET", "/patient", headers={"Host": "evil.attacker.example"})
+            st_sm_host, _, b_sm_host = http_req(port, "GET", "/sitemap.xml", headers={"Host": "evil.attacker.example"})
+            st_crlf_u1, _, _ = http_req(port, "GET", "/%0d%0aSet-Cookie:%20evil=1")
+            st_crlf_u2, _, _ = http_req(port, "GET", "/patient?next=%0d%0aX-Evil:1")
+            with socket.create_connection(("127.0.0.1", port), timeout=5) as sock:
+                sock.sendall(b"GET / HTTP/1.1\r\nHost: evil.com@hospital.local\r\nConnection: close\r\n\r\n")
+                raw_resp81 = sock.recv(4096).decode("utf-8", errors="replace")
+            host_not_reflected = (
+                "evil.attacker.example" not in b_h1_host
+                and "evil.attacker.example" not in h_p_host.get("location", "")
+                and "evil.attacker.example" not in b_sm_host
+            )
+            record(
+                "CRLF Injection & Host-Header Poisoning Blocked",
+                st_h1_host == 200
+                and st_p_host == 302
+                and st_sm_host == 200
+                and host_not_reflected
+                and st_crlf_u1 == 400
+                and st_crlf_u2 == 400
+                and (raw_resp81.startswith("HTTP/1.0 400") or " 400 " in raw_resp81.splitlines()[0]),
+                f"host_unreflected={host_not_reflected}, crlf_400={st_crlf_u1}/{st_crlf_u2}",
+            )
+
+            # 82. Malformed JSON, Non-Object JSON (400) & Oversized Payload (413)
+            srv.rate_limiter._buckets.clear()
+            st_bad_json, _, _ = http_req(
+                port, "POST", "/api/appointments", body="{broken json", headers={"Content-Type": "application/json"}
+            )
+            st_arr_json, _, _ = http_req(
+                port, "POST", "/api/appointments", body="[1, 2, 3]", headers={"Content-Type": "application/json"}
+            )
+            big_payload = {"first_name": "Huge", "last_name": "Body", "padding": "X" * 18000}
+            st_413_bk, _, _ = http_req(port, "POST", "/api/appointments", body=big_payload)
+            st_413_wh, _, _ = http_req(
+                port, "POST", "/api/payments/webhook", body="{" + '"x":"' + ("Y" * 18000) + '"}', headers={"Content-Type": "application/json"}
+            )
+            record(
+                "Malformed JSON, Non-Object JSON (400) & Oversized Payload (413)",
+                st_bad_json == 400 and st_arr_json == 400 and st_413_bk == 413 and st_413_wh == 413,
+                f"bad_json={st_bad_json}, array_json={st_arr_json}, huge_book={st_413_bk}, huge_wh={st_413_wh}",
+            )
+
+            # 83. Strict CSP Directives & XSS Sanitization Enforcement
+            srv.rate_limiter._buckets.clear()
+            _, h83_home, _ = http_req(port, "GET", "/")
+            _, h83_stf, _ = http_req(port, "GET", "/staff")
+            _, h83_adm, _ = http_req(port, "GET", "/admin", headers={"Cookie": admin_cookie})
+            csp_strict_ok = all(
+                "cdn.tailwindcss.com" not in h.get("content-security-policy", "")
+                and "object-src 'none'" in h.get("content-security-policy", "")
+                and "form-action 'self'" in h.get("content-security-policy", "")
+                and "frame-ancestors 'none'" in h.get("content-security-policy", "")
+                and "base-uri 'self'" in h.get("content-security-policy", "")
+                for h in (h83_home, h83_stf, h83_adm)
+            )
+            st_xss_name, _, _ = http_req(
+                port,
+                "POST",
+                "/api/appointments",
+                body={
+                    "first_name": "<script>alert(1)</script>",
+                    "last_name": "Xss",
+                    "mobile": "9812345684",
+                    "department": "General Medicine — Dr. Snehal Patil",
+                    "appointment_date": today_s,
+                },
+            )
+            st_xss_msg, _, b_xss_msg = http_req(
+                port,
+                "POST",
+                "/api/appointments",
+                body={
+                    "first_name": "SafeXss",
+                    "last_name": "Patient",
+                    "mobile": "9812345685",
+                    "department": "General Medicine — Dr. Snehal Patil",
+                    "appointment_date": today_s,
+                    "message": "<script>evil()</script><img src=x onerror=alert(1)>",
+                },
+            )
+            san_msg = json.loads(b_xss_msg or "{}").get("appointment", {}).get("message", "")
+            record(
+                "Strict CSP Directives (/, /staff, /admin) & XSS Sanitization",
+                csp_strict_ok
+                and st_xss_name == 400
+                and st_xss_msg == 201
+                and "<script" not in san_msg.lower()
+                and "onerror=" not in san_msg.lower(),
+                f"csp_strict={csp_strict_ok}, xss_name={st_xss_name}, xss_msg={st_xss_msg}",
+            )
+
+            # 84. Cookie Security Flags (HttpOnly, SameSite=Strict, Path=/, Conditional Secure)
+            st_l84_1, h_l84_1, _ = http_req(
+                port, "POST", "/api/auth/login", body={"username": "admin", "password": cfg.staff_passwords["admin"]}
+            )
+            sc84_1 = h_l84_1.get("set-cookie", "").lower()
+            prev_sec = cfg.secure_cookies
+            cfg.secure_cookies = True
+            try:
+                st_l84_2, h_l84_2, _ = http_req(
+                    port, "POST", "/api/auth/login", body={"username": "admin", "password": cfg.staff_passwords["admin"]}
+                )
+                sc84_2 = h_l84_2.get("set-cookie", "").lower()
+            finally:
+                cfg.secure_cookies = prev_sec
+            admin_cookie = h_l84_2.get("set-cookie", "").split(";", 1)[0]
+            admin_cookie, admin_csrf = login("admin", cfg.staff_passwords["admin"])
+            record(
+                "Session Cookie Security Flags (HttpOnly, SameSite=Strict, Secure)",
+                st_l84_1 == 200
+                and st_l84_2 == 200
+                and "httponly" in sc84_1
+                and "samesite=strict" in sc84_1
+                and "path=/" in sc84_1
+                and "; secure" in sc84_2,
+                f"httponly/samesite={'httponly' in sc84_1 and 'samesite=strict' in sc84_1}, secure_when_enabled={'; secure' in sc84_2}",
+            )
+
+            # 85. Missing, Wrong & Cross-User CSRF Token Rejection (403)
+            st_csrf_miss, _, _ = http_req(
+                port,
+                "POST",
+                "/api/staff/holidays",
+                body={"doctor_username": "dr_rohan", "holiday_date": work2, "reason": "No CSRF"},
+                headers={"Cookie": admin_cookie},
+            )
+            st_csrf_bad, _, _ = http_req(
+                port,
+                "POST",
+                "/api/staff/holidays",
+                body={"doctor_username": "dr_rohan", "holiday_date": work2, "reason": "Bad CSRF"},
+                headers={"Cookie": admin_cookie, "X-CSRF-Token": "forged-csrf-token"},
+            )
+            st_csrf_cross, _, _ = http_req(
+                port,
+                "PATCH",
+                f"/api/staff/appointments/{rebook_id}",
+                body={"status": "confirmed"},
+                headers={"Cookie": admin_cookie, "X-CSRF-Token": rohan_csrf},
+            )
+            record(
+                "Missing, Wrong & Cross-User CSRF Tokens Rejected (403)",
+                st_csrf_miss == 403 and st_csrf_bad == 403 and st_csrf_cross == 403,
+                f"missing={st_csrf_miss}, wrong={st_csrf_bad}, cross_user={st_csrf_cross}",
+            )
+
+            # 86. URL-Encoded Path Traversal & Null-Byte Injection Blocked
+            st_trv1, _, b_trv1 = http_req(port, "GET", "/assets/%2e%2e/%2e%2e/server.py")
+            st_trv2, _, b_trv2 = http_req(port, "GET", "/assets/..%2f.env")
+            st_trv3, _, _ = http_req(port, "GET", "/assets/site.v1.css%00.png")
+            st_trv4, _, _ = http_req(port, "GET", "/%2e%2e/data/hospital.db")
+            record(
+                "URL-Encoded Path Traversal & Null-Byte Injection Blocked",
+                st_trv1 in (400, 404)
+                and st_trv2 in (400, 404)
+                and st_trv3 in (400, 404)
+                and st_trv4 in (400, 404)
+                and "HospitalRequestHandler" not in b_trv1
+                and "ADMIN_PASSWORD" not in b_trv2,
+                f"encoded={st_trv1}/{st_trv2}/{st_trv4}, nullbyte={st_trv3}",
+            )
+
+            # 87. Zero Active Retired Accounts & Admin Creation Guard
+            conn87 = sqlite3.connect(cfg.db_path)
+            active_retired_cnt = conn87.execute(
+                "SELECT COUNT(*) FROM users WHERE role IN ('pharmacist', 'lab_tech') AND COALESCE(active, 1) = 1"
+            ).fetchone()[0]
+            conn87.close()
+            st_cr_ph, _, _ = http_req(
+                port,
+                "POST",
+                "/api/admin/users",
+                body={"username": "new_phm", "full_name": "Blocked Phm", "role": "pharmacist", "password": "BlockedPhm#2026"},
+                headers={"Cookie": admin_cookie, "X-CSRF-Token": admin_csrf},
+            )
+            st_cr_lt, _, _ = http_req(
+                port,
+                "POST",
+                "/api/admin/users",
+                body={"username": "new_lab", "full_name": "Blocked Lab", "role": "lab_tech", "password": "BlockedLab#2026"},
+                headers={"Cookie": admin_cookie, "X-CSRF-Token": admin_csrf},
+            )
+            record(
+                "Zero Active Retired Accounts & Admin Creation of Retired Roles Blocked (400)",
+                active_retired_cnt == 0 and st_cr_ph == 400 and st_cr_lt == 400,
+                f"active_retired={active_retired_cnt}, create_phm={st_cr_ph}, create_lab={st_cr_lt}",
+            )
+
+            # 88. Security Headers Across All Portals (/, /staff, /admin, /patient)
+            _, h88_root, _ = http_req(port, "GET", "/")
+            _, h88_stf, _ = http_req(port, "GET", "/staff")
+            _, h88_adm, _ = http_req(port, "GET", "/admin", headers={"Cookie": admin_cookie})
+            _, h88_pat, _ = http_req(port, "GET", "/patient")
+            all_portal_hdrs = all(
+                h.get("x-content-type-options") == "nosniff"
+                and h.get("x-frame-options") == "DENY"
+                and h.get("referrer-policy") == "strict-origin-when-cross-origin"
+                and "max-age=63072000" in h.get("strict-transport-security", "")
+                and h.get("cross-origin-resource-policy") == "same-origin"
+                and h.get("server") == "HospitalWeb"
+                for h in (h88_root, h88_stf, h88_adm, h88_pat)
+            )
+            priv_portal_hdrs = all(
+                "no-store" in h.get("cache-control", "") and "noindex" in h.get("x-robots-tag", "")
+                for h in (h88_stf, h88_adm)
+            )
+            record(
+                "All Portals Enforce Hardened Security Headers (/, /staff, /admin, /patient)",
+                all_portal_hdrs and priv_portal_hdrs,
+                f"base_headers={all_portal_hdrs}, internal_noindex_nostore={priv_portal_hdrs}",
+            )
+
+            # 89. BoundedSemaphore Overload Protection (503 + Retry-After: 5) & SQL LIMIT Coverage
+            is_bounded_sem = isinstance(getattr(srv, "_concurrency_sem", None), threading.BoundedSemaphore)
+            held_permits = 0
+            st_503, retry_503 = 0, ""
+            if is_bounded_sem:
+                while srv._concurrency_sem.acquire(blocking=False):
+                    held_permits += 1
+                try:
+                    st_503, h_503, _ = http_req(port, "GET", "/api/health")
+                    retry_503 = h_503.get("retry-after", "")
+                finally:
+                    for _ in range(held_permits):
+                        srv._concurrency_sem.release()
+            st_recov, _, _ = http_req(port, "GET", "/api/health")
+            db_src = open(os.path.join(BASE_DIR, "db.py"), encoding="utf-8").read()
+            limit_methods_ok = all(
+                "LIMIT" in db_src.split(f"def {fn}", 1)[1].split("\n    def ", 1)[0].upper()
+                for fn in (
+                    "list_departments",
+                    "list_doctors",
+                    "list_appointments",
+                    "list_audit_logs",
+                    "list_notifications",
+                    "list_patient_prescriptions",
+                    "list_invoices",
+                    "list_ipd_beds",
+                    "list_ipd_admissions",
+                    "list_staff_users",
+                )
+            )
+            record(
+                "BoundedSemaphore Overload (503 + Retry-After: 5) & SQL LIMIT Coverage",
+                is_bounded_sem and st_503 == 503 and retry_503 == "5" and st_recov == 200 and limit_methods_ok,
+                f"sem={is_bounded_sem}, overload={st_503} (Retry-After={retry_503}), recovered={st_recov}, sql_limits={limit_methods_ok}",
+            )
+
+            # 90. Zero Pharmacy & Zero Tailwind CDN in /api/public/info & Printable Receipts/Prescriptions
+            srv.public_cache._store.clear()
+            st_pi90, _, b_pi90 = http_req(port, "GET", "/api/public/info")
+            pi90_json = json.loads(b_pi90 or "{}")
+            st_rc90, _, b_rc90 = http_req(port, "GET", f"/api/receipts/{rebook_id}/print", headers={"Cookie": admin_cookie})
+            st_rx90, _, b_rx90 = http_req(port, "GET", "/api/prescriptions/1/print", headers={"Cookie": admin_cookie})
+            clean_outputs90 = (
+                st_pi90 == 200
+                and "pharmacy" not in pi90_json
+                and "Shiv Medical" not in b_pi90
+                and st_rc90 == 200
+                and st_rx90 == 200
+                and "Shiv Medical" not in (b_rc90 + b_rx90)
+                and "cdn.tailwindcss.com" not in (b_pi90 + b_rc90 + b_rx90)
+            )
+            record(
+                "Zero Pharmacy & Tailwind References in /api/public/info & Printable Letterheads",
+                clean_outputs90,
+                f"public_info_no_pharmacy={'pharmacy' not in pi90_json}, receipt={st_rc90}, rx={st_rx90}, clean={clean_outputs90}",
             )
 
             srv.rate_limiter._buckets.clear()

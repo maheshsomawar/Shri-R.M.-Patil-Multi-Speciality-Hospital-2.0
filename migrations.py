@@ -659,6 +659,14 @@ def _m014_teleconsultation_video_rooms(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE appointments ADD COLUMN video_room_active INTEGER NOT NULL DEFAULT 0")
 
 
+def _m015_decommission_pharmacy_and_lab(conn: sqlite3.Connection) -> None:
+    """Safely deactivate retired pharmacist and lab_tech accounts without dropping tables or erasing historical records."""
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(users)").fetchall()}
+    if "active" not in cols:
+        conn.execute("ALTER TABLE users ADD COLUMN active INTEGER NOT NULL DEFAULT 1")
+    conn.execute("UPDATE users SET active = 0 WHERE role IN ('pharmacist', 'lab_tech')")
+
+
 MIGRATIONS: List[Tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("001_initial_schema", _m001_initial_schema),
     ("002_departments_and_doctors", _m002_departments_and_doctors),
@@ -674,6 +682,7 @@ MIGRATIONS: List[Tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("012_session_epoch_and_hardening", _m012_session_epoch_and_hardening),
     ("013_mfa_and_ops_hardening", _m013_mfa_and_ops_hardening),
     ("014_teleconsultation_video_rooms", _m014_teleconsultation_video_rooms),
+    ("015_decommission_pharmacy_and_lab", _m015_decommission_pharmacy_and_lab),
 ]
 
 
