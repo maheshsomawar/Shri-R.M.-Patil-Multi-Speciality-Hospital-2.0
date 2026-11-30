@@ -48,6 +48,7 @@ from preflight import run_preflight
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 PUBLIC_DIR = os.path.join(BASE_DIR, "public")
 MAX_BODY_BYTES = 16 * 1024  # 16 KB max JSON payload
+PAYLOAD_TOO_LARGE_ERR = "Payload exceeds 16 KB limit"
 
 DEPARTMENT_TO_DOCTOR = {
     "Orthopaedics — Dr. Rohan Patil": "dr_rohan",
@@ -57,7 +58,7 @@ DEPARTMENT_TO_DOCTOR = {
 }
 
 ALLOWED_STATUSES = {"pending", "confirmed", "completed", "cancelled"}
-STATIC_ALLOWLIST = {"index.html", "admin.html", "staff.html", "patient.html"}
+STATIC_ALLOWLIST = {"index.html", "admin.html", "staff.html"}
 ASSET_ALLOWLIST = {
     "site.v1.css": ("text/css; charset=utf-8", True),
     "site.v1.js": ("application/javascript; charset=utf-8", True),
@@ -143,7 +144,7 @@ def render_letterhead_html(title: str, body_html: str) -> bytes:
     </div>
     <div class="ftr">
       <span>Manu-Madhav Plaza, SBI Bank Bldg, Chakur, Dist. Latur · 02381-299133 | 94217 62599</span>
-      <span>Pharmacy: Shiv Medical Stores · Mo. 84213 07374</span>
+      <span>24&times;7 Emergency &amp; Trauma Care</span>
     </div>
   </div>
 </body>
@@ -342,8 +343,6 @@ class AppConfig:
             "dr_snehal": os.environ.get("DR_SNEHAL_PASSWORD", "").strip() or secrets.token_urlsafe(20),
             "reception": os.environ.get("RECEPTION_PASSWORD", "").strip() or secrets.token_urlsafe(20),
             "nurse": os.environ.get("NURSE_PASSWORD", "").strip() or secrets.token_urlsafe(20),
-            "pharmacist": os.environ.get("PHARMACIST_PASSWORD", "").strip() or secrets.token_urlsafe(20),
-            "lab_tech": os.environ.get("LAB_TECH_PASSWORD", "").strip() or secrets.token_urlsafe(20),
             "billing_desk": os.environ.get("BILLING_PASSWORD", "").strip() or secrets.token_urlsafe(20),
         }
 
@@ -450,12 +449,40 @@ class HospitalServer(ThreadingHTTPServer):
         self.idempotency_cache = PublicTTLCache(ttl_sec=600.0)
         max_workers = int(os.environ.get("MAX_WORKERS", "64"))
         self._pool = concurrent.futures.ThreadPoolExecutor(max_workers=max_workers)
+        max_concurrent = int(os.environ.get("MAX_CONCURRENT_REQUESTS", str(max(256, max_workers * 4))))
+        self._concurrency_sem = threading.BoundedSemaphore(max_concurrent)
         self._login_lock = threading.Lock()
         self._login_failures: Dict[str, Deque[float]] = collections.defaultdict(collections.deque)
 
     def process_request(self, request, client_address) -> None:
         request.settimeout(10.0)
-        self._pool.submit(self._bounded_worker, request, client_address)
+        if not self._concurrency_sem.acquire(blocking=False):
+            self.metrics.record(503)
+            try:
+                body = b'{"error":"Server is temporarily busy. Please try again shortly."}'
+                resp = (
+                    b"HTTP/1.1 503 Service Unavailable\r\n"
+                    b"Content-Type: application/json; charset=utf-8\r\n"
+                    b"Retry-After: 5\r\n"
+                    b"Cache-Control: no-store, private\r\n"
+                    b"X-Content-Type-Options: nosniff\r\n"
+                    b"Server: HospitalWeb\r\n"
+                    + f"Content-Length: {len(body)}\r\n".encode("ascii")
+                    + b"Connection: close\r\n\r\n"
+                    + body
+                )
+                request.sendall(resp)
+            except Exception:
+                pass
+            finally:
+                self.shutdown_request(request)
+            return
+        try:
+            self._pool.submit(self._bounded_worker, request, client_address)
+        except Exception:
+            self._concurrency_sem.release()
+            self.shutdown_request(request)
+            raise
 
     def _bounded_worker(self, request, client_address) -> None:
         self.metrics.enter_request()
@@ -465,6 +492,7 @@ class HospitalServer(ThreadingHTTPServer):
             self.handle_error(request, client_address)
         finally:
             self.metrics.exit_request()
+            self._concurrency_sem.release()
             self.shutdown_request(request)
 
     def server_close(self) -> None:
@@ -790,6 +818,34 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _send_body_error(self, err: Optional[str]) -> None:
+        status = 413 if err == PAYLOAD_TOO_LARGE_ERR else 400
+        self._send_json(status, {"error": err or "Bad request"})
+
+    def _guard_request(self, path: str) -> bool:
+        """Enforce CRLF/null-byte rejection, Host-header hygiene, and 410 Gone on retired modules."""
+        raw_target = self.path or ""
+        raw_lower = raw_target.lower()
+        if any(tok in raw_lower for tok in ("\r", "\n", "\x00", "%0d", "%0a", "%00")):
+            self._send_json(400, {"error": "Invalid characters in request URI"})
+            return False
+        host_hdr = self.headers.get("Host", "")
+        if host_hdr and re.search(r"[\s@<>\"'\\/\r\n]", host_hdr):
+            self._send_json(400, {"error": "Invalid Host header"})
+            return False
+        if path == "/api/pharmacy" or path.startswith("/api/pharmacy/") or path == "/api/lab" or path.startswith("/api/lab/"):
+            self._send_json(410, {"error": "This module has been retired and is no longer provided by the hospital."})
+            return False
+        return True
+
+    def _drain_oversized_body(self, length: int) -> None:
+        self.close_connection = True
+        if 0 < length <= 128 * 1024:
+            try:
+                self.rfile.read(length)
+            except Exception:
+                pass
+
     def _read_json_body(self) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
         ctype = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
         if ctype and ctype not in ("application/json", "application/problem+json"):
@@ -798,7 +854,10 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", "0"))
         except ValueError:
             return None, "Invalid Content-Length header"
-        if length <= 0 or length > MAX_BODY_BYTES:
+        if length > MAX_BODY_BYTES:
+            self._drain_oversized_body(length)
+            return None, PAYLOAD_TOO_LARGE_ERR
+        if length <= 0:
             return None, "Payload size out of allowed bounds"
         raw = self.rfile.read(length)
         try:
@@ -824,7 +883,11 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
         if not payload:
             return None
         auth_state = self.db.get_user_auth_state(str(payload.get("username", "")))
-        if not auth_state or not auth_state.get("active"):
+        if (
+            not auth_state
+            or not auth_state.get("active")
+            or str(auth_state.get("role", "")).lower() in ("pharmacist", "lab_tech")
+        ):
             return None
         if auth_state.get("role") != payload.get("role"):
             return None
@@ -874,6 +937,8 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
         path = parsed.path
+        if not self._guard_request(path):
+            return
         qs = parse_qs(parsed.query)
 
         if not self._check_rate_limit("public", self.cfg.rate_limit_public, 60.0):
@@ -926,7 +991,6 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 "today_ist": ist_today(),
                 "address": "Manu-Madhav Plaza, SBI Bank Building, Near Old Bus Stand, Chakur, Dist. Latur, Maharashtra",
                 "phones": ["02381-299133", "94217 62599"],
-                "pharmacy": {"name": "Shiv Medical Stores", "mobile": "84213 07374"},
                 "departments": self.db.list_departments(),
                 "doctors": self.db.list_doctors(),
             }
@@ -1158,80 +1222,6 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(403, {"error": "Nurse, Doctor, or Admin access required"})
                 return
             self._send_json(200, self.db.list_nurse_roster_and_alerts())
-            return
-
-        # Separate Shiv Medical Stores Financial Reports, Purchases & Bills (Pharmacist & Admin ONLY — separate from hospital billing_desk!)
-        if path == "/api/pharmacy/reports":
-            session = self._get_session()
-            if not session:
-                self._send_json(401, {"error": "Authentication required"})
-                return
-            if session.get("role") not in ("pharmacist", "admin"):
-                self._send_json(403, {"error": "Shiv Medical Stores Pharmacist or Admin access required"})
-                return
-            self._send_json(200, {"report": self.db.get_pharmacy_financial_report()})
-            return
-
-        if path == "/api/pharmacy/purchases":
-            session = self._get_session()
-            if not session:
-                self._send_json(401, {"error": "Authentication required"})
-                return
-            if session.get("role") not in ("pharmacist", "admin"):
-                self._send_json(403, {"error": "Shiv Medical Stores Pharmacist or Admin access required"})
-                return
-            purchases = self.db.list_pharmacy_purchases(50)
-            self._send_json(200, {"store_name": "Shiv Medical Stores", "purchases": purchases, "count": len(purchases)})
-            return
-
-        if path == "/api/pharmacy/bills":
-            session = self._get_session()
-            if not session:
-                self._send_json(401, {"error": "Authentication required"})
-                return
-            if session.get("role") not in ("pharmacist", "admin"):
-                self._send_json(403, {"error": "Shiv Medical Stores Pharmacist or Admin access required"})
-                return
-            bills = self.db.list_pharmacy_bills(50)
-            self._send_json(200, {"store_name": "Shiv Medical Stores", "bills": bills, "count": len(bills)})
-            return
-
-        # Dynamic Lab Test Catalog (All clinical staff can view; Lab Tech & Admin can add new tests)
-        if path == "/api/lab/catalog":
-            session = self._get_session()
-            if not session:
-                self._send_json(401, {"error": "Authentication required"})
-                return
-            if session.get("role") not in ("lab_tech", "doctor", "admin", "receptionist"):
-                self._send_json(403, {"error": "Clinical staff access required"})
-                return
-            items = self.db.list_lab_catalog()
-            self._send_json(200, {"catalog": items, "count": len(items)})
-            return
-
-        if path == "/api/pharmacy/inventory":
-            session = self._get_session()
-            if not session:
-                self._send_json(401, {"error": "Authentication required"})
-                return
-            if session.get("role") not in ("pharmacist", "admin"):
-                self._send_json(403, {"error": "Pharmacist or Admin access required"})
-                return
-            self._send_json(200, self.db.list_pharmacy_inventory())
-            return
-
-        if path == "/api/lab/tests":
-            session = self._get_session()
-            if not session:
-                self._send_json(401, {"error": "Authentication required"})
-                return
-            role = session.get("role")
-            if role not in ("doctor", "lab_tech", "admin"):
-                self._send_json(403, {"error": "Doctor, Lab Tech, or Admin access required"})
-                return
-            doc_scope = session["username"] if role == "doctor" else None
-            rows = self.db.list_lab_tests(doctor_username=doc_scope)
-            self._send_json(200, {"lab_tests": rows, "count": len(rows)})
             return
 
         if path == "/api/billing/invoices":
@@ -1531,7 +1521,11 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
             return
 
         if path in ("/patient", "/patient.html"):
-            self._serve_static("patient.html", no_store=True)
+            self.send_response(302)
+            self.send_header("Location", "/#appointment-hub")
+            self.send_header("Cache-Control", "no-store, private")
+            self._apply_security_headers(is_api=False)
+            self.end_headers()
             return
 
         if path.startswith("/assets/"):
@@ -1593,13 +1587,15 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
         path = parsed.path
+        if not self._guard_request(path):
+            return
 
         if path == "/api/patients/register":
             if not self._check_rate_limit("login", self.cfg.rate_limit_login, 60.0):
                 return
             body, err = self._read_json_body()
             if err or body is None:
-                self._send_json(400, {"error": err or "Bad request"})
+                self._send_body_error(err)
                 return
             raw_first = str(body.get("first_name", "")).strip()
             raw_last = str(body.get("last_name", "")).strip()
@@ -1639,7 +1635,7 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 return
             body, err = self._read_json_body()
             if err or body is None:
-                self._send_json(400, {"error": err or "Bad request"})
+                self._send_body_error(err)
                 return
             username = str(body.get("username", "")).strip().lower()
             password = str(body.get("password", ""))
@@ -1657,15 +1653,16 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                     )
                     return
             user = self.db.get_user_by_username(username)
-            if not user or not verify_password(password, user["password_hash"]):
+            if (
+                not user
+                or not verify_password(password, user["password_hash"])
+                or str(user.get("role", "")).lower() in ("pharmacist", "lab_tech")
+                or int(user.get("active", 1)) == 0
+            ):
                 with self.server._login_lock:  # type: ignore[attr-defined]
                     self.server._login_failures[username].append(now_m)  # type: ignore[attr-defined]
                 self.db.log_audit(username or "anonymous", "LOGIN_FAILED", self._client_ip(), 401)
                 self._send_json(401, {"error": "Invalid username or password"})
-                return
-            if int(user.get("active", 1)) == 0:
-                self.db.log_audit(username, "LOGIN_DEACTIVATED_ACCOUNT", self._client_ip(), 403)
-                self._send_json(403, {"error": "This account is deactivated. Contact Hospital Administrator."})
                 return
             if int(user.get("totp_enabled", 0)) == 1:
                 totp_code = str(body.get("totp_code", "")).strip()
@@ -1741,7 +1738,7 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 return
             body, err = self._read_json_body()
             if err or body is None:
-                self._send_json(400, {"error": err or "Bad request"})
+                self._send_body_error(err)
                 return
             raw_appt_no = str(body.get("appointment_number", "")).strip().upper()
             raw_mobile = normalize_indian_mobile(str(body.get("mobile", "")))
@@ -1769,7 +1766,12 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/appointments":
             body, err = self._read_json_body()
             if err or body is None:
-                self._send_json(400, {"error": err or "Bad request"})
+                self._send_body_error(err)
+                return
+
+            if str(body.get("website_url", "") or "").strip():
+                self.db.log_audit("public", "BOT_HONEYPOT_TRIGGERED", self._client_ip(), 400)
+                self._send_json(400, {"error": "Invalid booking submission."})
                 return
 
             idem_raw = (self.headers.get("Idempotency-Key") or str(body.get("idempotency_key", ""))).strip()
@@ -1981,7 +1983,7 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 return
             body, err = self._read_json_body()
             if err or body is None:
-                self._send_json(400, {"error": err or "Bad request"})
+                self._send_body_error(err)
                 return
             order_id = str(body.get("order_id") or body.get("razorpay_order_id") or "").strip()
             payment_id = str(body.get("payment_id") or body.get("razorpay_payment_id") or "").strip()
@@ -2017,7 +2019,11 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
             except ValueError:
                 self._send_json(400, {"error": "Invalid Content-Length"})
                 return
-            if length <= 0 or length > MAX_BODY_BYTES:
+            if length > MAX_BODY_BYTES:
+                self._drain_oversized_body(length)
+                self._send_json(413, {"error": PAYLOAD_TOO_LARGE_ERR})
+                return
+            if length <= 0:
                 self._send_json(400, {"error": "Payload size out of bounds"})
                 return
             raw_bytes = self.rfile.read(length)
@@ -2105,7 +2111,7 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 return
             body, err = self._read_json_body()
             if err or body is None:
-                self._send_json(400, {"error": err or "Bad request"})
+                self._send_body_error(err)
                 return
             qr_token = str(body.get("qr_token", "")).strip()
             if not qr_token.startswith("QR-"):
@@ -2157,7 +2163,7 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
             else:
                 body, err = self._read_json_body()
                 if err or body is None:
-                    self._send_json(400, {"error": err or "Bad request"})
+                    self._send_body_error(err)
                     return
                 new_date = validate_date_str(str(body.get("appointment_date", "")).strip())
                 new_slot = str(body.get("slot_time", "")).strip()
@@ -2197,7 +2203,7 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 return
             body, err = self._read_json_body()
             if err or body is None:
-                self._send_json(400, {"error": err or "Bad request"})
+                self._send_body_error(err)
                 return
             try:
                 appt_id = int(body.get("appointment_id", 0))
@@ -2219,76 +2225,6 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
             self._send_json(201, {"message": "Prescription saved", "prescription": rx})
             return
 
-        # Pharmacy Dispense (Shiv Medical Stores — Pharmacist/Admin only)
-        if path == "/api/pharmacy/dispense":
-            session = self._get_session()
-            if not session:
-                self._send_json(401, {"error": "Authentication required"})
-                return
-            csrf_hdr = self.headers.get("X-CSRF-Token", "")
-            if not hmac.compare_digest(csrf_hdr, session.get("csrf", "")):
-                self._send_json(403, {"error": "Invalid CSRF token"})
-                return
-            if session.get("role") not in ("pharmacist", "admin"):
-                self._send_json(403, {"error": "Pharmacist or Admin access required"})
-                return
-            body, err = self._read_json_body()
-            if err or body is None:
-                self._send_json(400, {"error": err or "Bad request"})
-                return
-            med_code = str(body.get("medicine_code", "")).strip().upper()
-            try:
-                qty = int(body.get("quantity", 0))
-            except ValueError:
-                qty = 0
-            if not med_code or qty <= 0 or qty > 100:
-                self._send_json(400, {"error": "Valid medicine_code and quantity (1-100) required."})
-                return
-            disp = self.db.dispense_medicine(med_code, qty)
-            if not disp:
-                self._send_json(400, {"error": "Medicine not found or insufficient stock."})
-                return
-            self.db.log_audit(session["username"], f"PHARMACY_DISPENSE:{med_code}:{qty}", self._client_ip(), 200)
-            self._send_json(200, {"message": "Medicine dispensed", "dispense": disp})
-            return
-
-        # Laboratory Test Order (Doctor/Admin)
-        if path == "/api/lab/tests":
-            session = self._get_session()
-            if not session:
-                self._send_json(401, {"error": "Authentication required"})
-                return
-            csrf_hdr = self.headers.get("X-CSRF-Token", "")
-            if not hmac.compare_digest(csrf_hdr, session.get("csrf", "")):
-                self._send_json(403, {"error": "Invalid CSRF token"})
-                return
-            if session.get("role") not in ("doctor", "admin"):
-                self._send_json(403, {"error": "Doctor or Admin access required to order lab tests"})
-                return
-            body, err = self._read_json_body()
-            if err or body is None:
-                self._send_json(400, {"error": err or "Bad request"})
-                return
-            try:
-                appt_id = int(body.get("appointment_id", 0))
-                price_inr = int(body.get("price_inr", 350))
-            except ValueError:
-                self._send_json(400, {"error": "Invalid appointment_id or price_inr"})
-                return
-            test_name = sanitize_text(str(body.get("test_name", "")), 120)
-            category = sanitize_text(str(body.get("category", "Pathology")), 60)
-            if not test_name or price_inr < 0 or price_inr > 100000:
-                self._send_json(400, {"error": "Valid test_name and price_inr (0-100000) required."})
-                return
-            is_doc = session.get("role") == "doctor"
-            rec = self.db.create_lab_test(appt_id, session["username"], test_name, category, price_inr, enforce_owner=is_doc)
-            if not rec:
-                self._send_json(403 if is_doc else 404, {"error": "Appointment not found or not assigned to you"})
-                return
-            self.db.log_audit(session["username"], f"LAB_ORDER:{rec['test_code']}", self._client_ip(), 201)
-            self._send_json(201, {"message": "Lab test ordered", "lab_test": rec})
-            return
-
         # Unified Billing Invoice Generation (Receptionist/Admin)
         if path == "/api/billing/invoices":
             session = self._get_session()
@@ -2304,7 +2240,7 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 return
             body, err = self._read_json_body()
             if err or body is None:
-                self._send_json(400, {"error": err or "Bad request"})
+                self._send_body_error(err)
                 return
             try:
                 appt_id = int(body.get("appointment_id", 0))
@@ -2338,7 +2274,7 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 return
             body, err = self._read_json_body()
             if err or body is None:
-                self._send_json(400, {"error": err or "Bad request"})
+                self._send_body_error(err)
                 return
             purpose = sanitize_text(str(body.get("purpose", "")), 80)
             granted = bool(body.get("granted", False))
@@ -2369,7 +2305,7 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 return
             body, err = self._read_json_body()
             if err or body is None:
-                self._send_json(400, {"error": err or "Bad request"})
+                self._send_body_error(err)
                 return
             req_type = str(body.get("request_type", "")).strip().lower()
             details = sanitize_text(str(body.get("details", "")), 400)
@@ -2401,7 +2337,7 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 return
             body, err = self._read_json_body()
             if err or body is None:
-                self._send_json(400, {"error": err or "Bad request"})
+                self._send_body_error(err)
                 return
             try:
                 appt_id = int(body.get("appointment_id", 0))
@@ -2440,7 +2376,7 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 return
             body, err = self._read_json_body()
             if err or body is None:
-                self._send_json(400, {"error": err or "Bad request"})
+                self._send_body_error(err)
                 return
             cur_pw = str(body.get("current_password", ""))
             new_pw = str(body.get("new_password", ""))
@@ -2477,7 +2413,7 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
         # Two-Factor Authenticator (RFC 6238 TOTP MFA) Setup / Enable / Disable for Staff & Admin
         if path == "/api/auth/mfa/setup":
             session = self._require_session(
-                ("admin", "doctor", "receptionist", "nurse", "pharmacist", "lab_tech", "billing"),
+                ("admin", "doctor", "receptionist", "nurse", "billing"),
                 check_csrf=True,
                 forbidden_msg="Two-factor authenticator setup is reserved for staff and admin accounts",
             )
@@ -2510,7 +2446,7 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
             if not self._check_rate_limit("login", self.cfg.rate_limit_login, 60.0):
                 return
             session = self._require_session(
-                ("admin", "doctor", "receptionist", "nurse", "pharmacist", "lab_tech", "billing"),
+                ("admin", "doctor", "receptionist", "nurse", "billing"),
                 check_csrf=True,
                 forbidden_msg="Two-factor authenticator is reserved for staff and admin accounts",
             )
@@ -2518,7 +2454,7 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 return
             body, err = self._read_json_body()
             if err or body is None:
-                self._send_json(400, {"error": err or "Bad request"})
+                self._send_body_error(err)
                 return
             pw = str(body.get("password", ""))
             code = str(body.get("totp_code", "")).strip()
@@ -2551,7 +2487,7 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
             if not self._check_rate_limit("login", self.cfg.rate_limit_login, 60.0):
                 return
             session = self._require_session(
-                ("admin", "doctor", "receptionist", "nurse", "pharmacist", "lab_tech", "billing"),
+                ("admin", "doctor", "receptionist", "nurse", "billing"),
                 check_csrf=True,
                 forbidden_msg="Staff and admin accounts only",
             )
@@ -2559,7 +2495,7 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 return
             body, err = self._read_json_body()
             if err or body is None:
-                self._send_json(400, {"error": err or "Bad request"})
+                self._send_body_error(err)
                 return
             pw = str(body.get("password", ""))
             code = str(body.get("totp_code", "")).strip()
@@ -2592,7 +2528,7 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 return
             body, err = self._read_json_body()
             if err or body is None:
-                self._send_json(400, {"error": err or "Bad request"})
+                self._send_body_error(err)
                 return
             target_u = str(body.get("username", "")).strip().lower()
             if not target_u:
@@ -2636,7 +2572,7 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 return
             body, err = self._read_json_body()
             if err or body is None:
-                self._send_json(400, {"error": err or "Bad request"})
+                self._send_body_error(err)
                 return
             uname = str(body.get("username", "")).strip().lower()
             full_name = sanitize_text(str(body.get("full_name", "")), 80)
@@ -2649,7 +2585,7 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
             if not full_name or len(full_name) < 2:
                 self._send_json(400, {"error": "Full name is required."})
                 return
-            if role not in ("admin", "doctor", "receptionist", "nurse", "pharmacist", "lab_tech", "billing"):
+            if role not in ("admin", "doctor", "receptionist", "nurse", "billing"):
                 self._send_json(400, {"error": "Invalid staff role."})
                 return
             pw_err = _validate_password_strength(pw, "Password")
@@ -2679,7 +2615,7 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 return
             body, err = self._read_json_body()
             if err or body is None:
-                self._send_json(400, {"error": err or "Bad request"})
+                self._send_body_error(err)
                 return
             target_u = str(body.get("username", "")).strip().lower()
             new_pw = str(body.get("new_password", ""))
@@ -2709,7 +2645,7 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 return
             body, err = self._read_json_body()
             if err or body is None:
-                self._send_json(400, {"error": err or "Bad request"})
+                self._send_body_error(err)
                 return
             email = str(body.get("email", "")).strip().lower()
             phone = normalize_indian_mobile(str(body.get("phone", "")))
@@ -2733,7 +2669,7 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 return
             body, err = self._read_json_body()
             if err or body is None:
-                self._send_json(400, {"error": err or "Bad request"})
+                self._send_body_error(err)
                 return
             username = str(body.get("username", "")).strip().lower()
             email = str(body.get("email", "")).strip().lower()
@@ -2761,7 +2697,7 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 return
             body, err = self._read_json_body()
             if err or body is None:
-                self._send_json(400, {"error": err or "Bad request"})
+                self._send_body_error(err)
                 return
             username = str(body.get("username", "")).strip().lower()
             code = str(body.get("code", "")).strip()
@@ -2799,7 +2735,7 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 return
             body, err = self._read_json_body()
             if err or body is None:
-                self._send_json(400, {"error": err or "Bad request"})
+                self._send_body_error(err)
                 return
             title = sanitize_text(str(body.get("title", "")), 100)
             msg = sanitize_text(str(body.get("message", "")), 300)
@@ -2815,111 +2751,6 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
             self._send_json(201, {"message": "Nurse ward notification posted", "notification": rec})
             return
 
-        # Separate Shiv Medical Stores Purchases (Pharmacist & Admin ONLY — isolated from hospital billing_desk!)
-        if path == "/api/pharmacy/purchases":
-            session = self._get_session()
-            if not session:
-                self._send_json(401, {"error": "Authentication required"})
-                return
-            csrf_hdr = self.headers.get("X-CSRF-Token", "")
-            if not hmac.compare_digest(csrf_hdr, session.get("csrf", "")):
-                self._send_json(403, {"error": "Invalid CSRF token"})
-                return
-            if session.get("role") not in ("pharmacist", "admin"):
-                self.db.log_audit(session["username"], "UNAUTHORIZED_PHARMACY_PURCHASE", self._client_ip(), 403)
-                self._send_json(403, {"error": "Shiv Medical Stores Pharmacist or Admin access required"})
-                return
-            body, err = self._read_json_body()
-            if err or body is None:
-                self._send_json(400, {"error": err or "Bad request"})
-                return
-            med_code = str(body.get("medicine_code", "")).strip().upper()
-            supplier = sanitize_text(str(body.get("supplier_name", "")), 100)
-            try:
-                qty = int(body.get("quantity", 0))
-                unit_cost = int(body.get("unit_cost_inr", 0))
-            except (ValueError, TypeError):
-                qty, unit_cost = 0, -1
-            if not med_code or not supplier or qty <= 0 or unit_cost < 0:
-                self._send_json(400, {"error": "Valid medicine_code, supplier_name, quantity, and unit_cost_inr required."})
-                return
-            rec = self.db.record_pharmacy_purchase(med_code, supplier, qty, unit_cost, session["username"])
-            if not rec:
-                self._send_json(404, {"error": "Medicine code not found in inventory"})
-                return
-            self.db.log_audit(session["username"], f"PHARMACY_PURCHASE:{rec['purchase_code']}", self._client_ip(), 201)
-            self._send_json(201, {"message": "Purchase recorded and stock updated", "purchase": rec})
-            return
-
-        # Separate Shiv Medical Stores Billing (Pharmacist & Admin ONLY — isolated from hospital billing_desk!)
-        if path == "/api/pharmacy/bills":
-            session = self._get_session()
-            if not session:
-                self._send_json(401, {"error": "Authentication required"})
-                return
-            csrf_hdr = self.headers.get("X-CSRF-Token", "")
-            if not hmac.compare_digest(csrf_hdr, session.get("csrf", "")):
-                self._send_json(403, {"error": "Invalid CSRF token"})
-                return
-            if session.get("role") not in ("pharmacist", "admin"):
-                self.db.log_audit(session["username"], "UNAUTHORIZED_PHARMACY_BILL", self._client_ip(), 403)
-                self._send_json(403, {"error": "Only Shiv Medical Stores Pharmacist or Admin can issue pharmacy bills"})
-                return
-            body, err = self._read_json_body()
-            if err or body is None:
-                self._send_json(400, {"error": err or "Bad request"})
-                return
-            p_name = sanitize_text(str(body.get("patient_name", "")), 80)
-            p_mob = re.sub(r"[\s-]", "", str(body.get("patient_mobile", "")).strip())
-            items = body.get("items")
-            pay_m = str(body.get("payment_method", "cash")).strip().lower()
-            if not p_name or not isinstance(items, list) or not items or pay_m not in ("cash", "upi", "card"):
-                self._send_json(400, {"error": "Valid patient_name, items list, and payment_method (cash/upi/card) required."})
-                return
-            bill, b_err = self.db.create_pharmacy_bill(p_name, p_mob, items, pay_m, session["username"])
-            if b_err or not bill:
-                self._send_json(400, {"error": b_err or "Could not create pharmacy bill"})
-                return
-            self.db.log_audit(session["username"], f"PHARMACY_BILL:{bill['bill_number']}", self._client_ip(), 201)
-            self._send_json(201, {"message": "Shiv Medical Stores bill created", "bill": bill})
-            return
-
-        # Dynamic Lab Test Catalog Addition (Lab Tech & Admin ONLY)
-        if path == "/api/lab/catalog":
-            session = self._get_session()
-            if not session:
-                self._send_json(401, {"error": "Authentication required"})
-                return
-            csrf_hdr = self.headers.get("X-CSRF-Token", "")
-            if not hmac.compare_digest(csrf_hdr, session.get("csrf", "")):
-                self._send_json(403, {"error": "Invalid CSRF token"})
-                return
-            if session.get("role") not in ("lab_tech", "admin"):
-                self.db.log_audit(session["username"], "UNAUTHORIZED_LAB_CATALOG_ADD", self._client_ip(), 403)
-                self._send_json(403, {"error": "Only Lab Technician or Admin can add new lab tests"})
-                return
-            body, err = self._read_json_body()
-            if err or body is None:
-                self._send_json(400, {"error": err or "Bad request"})
-                return
-            cat_code = re.sub(r"[^A-Za-z0-9_-]", "", str(body.get("catalog_code", "")).strip().upper())[:24]
-            test_name = sanitize_text(str(body.get("test_name", "")), 120)
-            category = sanitize_text(str(body.get("category", "Pathology")), 60)
-            try:
-                price = int(body.get("default_price_inr", 0))
-            except (ValueError, TypeError):
-                price = -1
-            if not cat_code or not test_name or price < 0 or price > 100000:
-                self._send_json(400, {"error": "Valid catalog_code, test_name, and default_price_inr (0-100000) required."})
-                return
-            added = self.db.add_lab_catalog_item(cat_code, test_name, category, price, session["username"])
-            if not added:
-                self._send_json(409, {"error": "Lab test code or name already exists in catalog."})
-                return
-            self.db.log_audit(session["username"], f"LAB_CATALOG_ADD:{cat_code}", self._client_ip(), 201)
-            self._send_json(201, {"message": "New lab test added to catalog", "item": added})
-            return
-
         # IPD Ward Patient Admission (Doctor, Receptionist, Nurse, Admin + CSRF; atomic bed lock)
         if path == "/api/ipd/admissions":
             session = self._require_session(
@@ -2931,7 +2762,7 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 return
             body, err = self._read_json_body()
             if err or body is None:
-                self._send_json(400, {"error": err or "Bad request"})
+                self._send_body_error(err)
                 return
             try:
                 bed_id = int(body.get("bed_id", 0))
@@ -2989,6 +2820,9 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(400, {"error": "Invalid admission ID"})
                 return
             body, err = self._read_json_body()
+            if err == PAYLOAD_TOO_LARGE_ERR:
+                self._send_json(413, {"error": err})
+                return
             if err or body is None:
                 body = {}
             notes = sanitize_text(str(body.get("discharge_notes", "")), 400)
@@ -3028,7 +2862,7 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 return
             body, err = self._read_json_body()
             if err or body is None:
-                self._send_json(400, {"error": err or "Bad request"})
+                self._send_body_error(err)
                 return
             target_doc = session["username"] if role == "doctor" else str(body.get("doctor_username", "")).strip().lower()
             h_date = validate_date_str(str(body.get("holiday_date", "")).strip())
@@ -3067,7 +2901,7 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 return
             body, err = self._read_json_body()
             if err or body is None:
-                self._send_json(400, {"error": err or "Bad request"})
+                self._send_body_error(err)
                 return
             raw_note = str(body.get("message", "")).strip()
             channel = str(body.get("channel", "sms")).strip().lower()
@@ -3134,6 +2968,8 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
     def do_PATCH(self) -> None:
         parsed = urlparse(self.path)
         path = parsed.path
+        if not self._guard_request(path):
+            return
         if not self._check_rate_limit("public", self.cfg.rate_limit_public, 60.0):
             return
 
@@ -3152,7 +2988,7 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 return
             body, err = self._read_json_body()
             if err or body is None:
-                self._send_json(400, {"error": err or "Bad request"})
+                self._send_body_error(err)
                 return
             new_status = str(body.get("status", "")).strip().upper()
             updated, b_err = self.db.set_ipd_bed_status(bed_id, new_status)
@@ -3169,40 +3005,6 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
             self._send_json(200, {"message": "Bed status updated", "bed": updated})
             return
 
-        if path.startswith("/api/lab/tests/"):
-            session = self._get_session()
-            if not session:
-                self._send_json(401, {"error": "Authentication required"})
-                return
-            csrf_hdr = self.headers.get("X-CSRF-Token", "")
-            if not hmac.compare_digest(csrf_hdr, session.get("csrf", "")):
-                self._send_json(403, {"error": "Invalid CSRF token"})
-                return
-            if session.get("role") not in ("lab_tech", "admin"):
-                self._send_json(403, {"error": "Laboratory Technician or Admin access required"})
-                return
-            try:
-                test_id = int(path.rsplit("/", 1)[-1])
-            except ValueError:
-                self._send_json(400, {"error": "Invalid test ID"})
-                return
-            body, err = self._read_json_body()
-            if err or body is None:
-                self._send_json(400, {"error": err or "Bad request"})
-                return
-            sample_status = str(body.get("sample_status", "completed")).strip().lower()
-            if sample_status not in ("ordered", "collected", "completed"):
-                self._send_json(400, {"error": "Invalid sample_status"})
-                return
-            result_summary = sanitize_text(str(body.get("result_summary", "")), 400)
-            updated = self.db.update_lab_result(test_id, sample_status, result_summary)
-            if not updated:
-                self._send_json(404, {"error": "Lab test not found"})
-                return
-            self.db.log_audit(session["username"], f"LAB_RESULT:{test_id}:{sample_status}", self._client_ip(), 200)
-            self._send_json(200, {"message": "Lab test updated", "lab_test": updated})
-            return
-
         if path == "/api/patient/me":
             session = self._get_session()
             if not session:
@@ -3217,7 +3019,7 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 return
             body, err = self._read_json_body()
             if err or body is None:
-                self._send_json(400, {"error": err or "Bad request"})
+                self._send_body_error(err)
                 return
             ok = self.db.update_patient_profile(
                 username=session["username"],
@@ -3245,7 +3047,7 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 return
             body, err = self._read_json_body()
             if err or body is None:
-                self._send_json(400, {"error": err or "Bad request"})
+                self._send_body_error(err)
                 return
             next_st = str(body.get("status", "")).strip().lower()
             note = sanitize_text(str(body.get("resolution_note", "")), 300)
@@ -3278,8 +3080,11 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(400, {"error": "Invalid staff username"})
                 return
             body, err = self._read_json_body()
-            if err or body is None or "active" not in body:
-                self._send_json(400, {"error": err or "Boolean active field required"})
+            if err or body is None:
+                self._send_body_error(err)
+                return
+            if "active" not in body:
+                self._send_json(400, {"error": "Boolean active field required"})
                 return
             active_val = bool(body.get("active"))
             if target_u == session["username"] and not active_val:
@@ -3309,7 +3114,7 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 return
             body, err = self._read_json_body()
             if err or body is None:
-                self._send_json(400, {"error": err or "Bad request"})
+                self._send_body_error(err)
                 return
             new_status = str(body.get("status", "")).strip().lower()
             if new_status not in ALLOWED_STATUSES:
