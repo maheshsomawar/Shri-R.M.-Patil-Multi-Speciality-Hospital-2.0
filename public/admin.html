@@ -4,6 +4,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#00768A" />
+  <link rel="manifest" href="/manifest.json" />
   <title>Admin Command Center — Shri R.M. Patil Multi Speciality Hospital</title>
   <link rel="icon" type="image/svg+xml"
     href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 64 64%27%3E%3Crect width=%2764%27 height=%2764%27 rx=%2716%27 fill=%27%2300768A%27/%3E%3Cpath d=%27M27 14h10v13h13v10H37v13H27V37H14V27h13z%27 fill=%27%23fff%27/%3E%3C/svg%3E" />
@@ -773,6 +775,16 @@
                   <div class="kpi-v" id="m-jobs">0</div>
                 </div>
               </div>
+              <div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:14px">
+                <div style="flex:1;min-width:220px;padding:12px 14px;border-radius:12px;background:#f8fafc;border:1px solid #e2e8f0;display:flex;justify-content:space-between;align-items:center">
+                  <span style="font-size:12px;font-weight:700;color:#475569">IPD Ward Bed Occupancy</span>
+                  <strong id="m-ipd" style="font-size:13px;color:#00768A">-</strong>
+                </div>
+                <div style="flex:1;min-width:220px;padding:12px 14px;border-radius:12px;background:#f8fafc;border:1px solid #e2e8f0;display:flex;justify-content:space-between;align-items:center">
+                  <span style="font-size:12px;font-weight:700;color:#475569">WhatsApp Alert Channel</span>
+                  <span id="m-wa" class="badge b-amber">Checking</span>
+                </div>
+              </div>
             </div>
           </div>
         </section>
@@ -988,14 +1000,17 @@
                 <div class="panel-sub">SHA-256 verified online SQLite WAL backups + zero-secret production configuration
                   checks</div>
               </div>
-              <div style="display:flex;gap:8px;align-items:center">
+              <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
                 <span id="admin-preflight-badge" class="badge b-teal">CHECKING</span>
+                <button type="button" id="admin-verify-backup-btn" class="btn-out">Verify Latest Backup</button>
                 <button type="button" id="admin-run-backup-btn" class="btn-gold">+ Create Verified WAL Backup</button>
               </div>
             </div>
             <div class="panel-body">
-              <div id="ops-backup-meta" style="font-size:12.5px;font-family:monospace;color:#00768A;margin-bottom:14px">
+              <div id="ops-backup-meta" style="font-size:12.5px;font-family:monospace;color:#00768A;margin-bottom:10px">
                 Loading backup telemetry...</div>
+              <div id="ops-verify-result" class="hidden" style="margin-bottom:12px;padding:10px 12px;border-radius:10px;font-size:12.5px;font-family:monospace"></div>
+              <div id="ops-backups-list" style="display:flex;flex-direction:column;gap:8px;margin-bottom:14px"></div>
               <div id="admin-preflight-list"
                 style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px"></div>
             </div>
@@ -1245,7 +1260,10 @@
         tbody.innerHTML = rows.slice(0, 60).map(function (a) {
           var s = String(a.status || 'confirmed').toLowerCase();
           var cls = s === 'cancelled' ? 'b-red' : (s === 'completed' ? 'b-blue' : (s === 'pending' ? 'b-amber' : 'b-green'));
-          return '<tr><td><strong>' + esc(a.appointment_number) + '</strong></td><td>' + esc((a.first_name || '') + ' ' + (a.last_name || '')) + '</td><td>' + esc(a.department) + '</td><td>' + esc(a.appointment_date) + (a.slot_time ? ' ' + esc(a.slot_time) : '') + '</td><td><span class="badge ' + cls + '">' + esc(s) + '</span></td></tr>';
+          var isVid = a.consultation_type === 'video_call';
+          var modeBadge = isVid ? (' <span class="badge ' + (a.video_room_active ? 'b-teal' : 'b-amber') + '">' + (a.video_room_active ? 'VIDEO LIVE' : 'VIDEO CALL') + '</span>') : '';
+          var paySt = String(a.payment_status || 'PENDING').toUpperCase();
+          return '<tr><td><strong>' + esc(a.appointment_number) + '</strong>' + modeBadge + '</td><td>' + esc((a.first_name || '') + ' ' + (a.last_name || '')) + '</td><td>' + esc(a.department) + '</td><td>' + esc(a.appointment_date) + (a.slot_time ? ' ' + esc(a.slot_time) : '') + '</td><td><span class="badge ' + cls + '">' + esc(s) + '</span> <span style="font-size:11px;font-family:monospace">' + esc(paySt) + ' &#8377;' + esc(a.amount_inr || 0) + '</span></td></tr>';
         }).join('');
       }
       var searchTimer = null;
@@ -1353,6 +1371,21 @@
           document.getElementById('m-jobs').textContent = (jobs.completed || 0) + ' done / ' + (jobs.pending || 0) + ' pending';
         }).catch(function () { });
 
+        fetch('/api/health').then(function (r) { return r.ok ? r.json() : null; }).then(function (h) {
+          var wa = document.getElementById('m-wa');
+          if (!wa || !h) return;
+          var on = !!h.whatsapp_configured;
+          wa.textContent = on ? 'LIVE CONFIGURED' : 'QUEUED LOCAL';
+          wa.className = 'badge ' + (on ? 'b-green' : 'b-amber');
+        }).catch(function () { });
+
+        fetch('/api/ipd/beds').then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+          var el = document.getElementById('m-ipd');
+          if (!el || !d || !d.summary) return;
+          var s = d.summary;
+          el.textContent = (s.occupied || 0) + ' Occupied / ' + (s.available || 0) + ' Free (' + (s.total || 0) + ' Total)';
+        }).catch(function () { });
+
         loadUsers();
 
         fetch('/api/staff/appointments').then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
@@ -1391,12 +1424,51 @@
             badge.className = 'badge ' + ((sum.fail || 0) > 0 ? 'b-red' : ((sum.warn || 0) > 0 ? 'b-amber' : 'b-green'));
           }
           document.getElementById('ops-backup-meta').textContent = 'Backups stored: ' + (bk.count || 0) + ' | Latest: ' + (bk.latest_file || 'none yet') + (bk.latest_size_bytes ? ' (' + bk.latest_size_bytes + ' bytes)' : '');
+          var bkList = document.getElementById('ops-backups-list');
+          if (bkList) {
+            var bkFiles = bk.files || [];
+            bkList.innerHTML = bkFiles.length ? bkFiles.slice(0, 6).map(function (f) {
+              var kb = Math.max(1, Math.round((Number(f.size_bytes || 0)) / 1024));
+              return '<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;padding:9px 12px;border-radius:10px;background:#f8fafc;border:1px solid #e2e8f0;font-size:12.5px">' +
+                '<div><strong style="font-family:monospace;color:#0f172a">' + esc(f.name) + '</strong> <span style="color:#64748b">(' + esc(kb) + ' KB)</span></div>' +
+                '<div style="display:flex;align-items:center;gap:6px"><span class="badge ' + (f.has_sha256 ? 'b-teal' : 'b-amber') + '">' + (f.has_sha256 ? 'SHA-256' : 'NO SHA') + '</span>' +
+                '<button type="button" class="btn-out ops-verify-item-btn" data-file="' + esc(f.name) + '">Verify</button></div></div>';
+            }).join('') : '<div style="font-size:12px;color:#64748b">No SQLite backup files found yet.</div>';
+            bkList.querySelectorAll('.ops-verify-item-btn').forEach(function (btn) {
+              btn.addEventListener('click', function () { verifyBackupFile(btn.getAttribute('data-file') || ''); });
+            });
+          }
           document.getElementById('admin-preflight-list').innerHTML = (pf.checks || []).map(function (c) {
             var cls = c.level === 'pass' ? 'b-green' : (c.level === 'fail' ? 'b-red' : 'b-amber');
             return '<div style="padding:10px 12px;border-radius:10px;background:#f8fafc;border:1px solid #e2e8f0"><div style="display:flex;justify-content:space-between;align-items:center;gap:6px"><strong>' + esc(c.label) + '</strong><span class="badge ' + cls + '">' + esc(c.level) + '</span></div><div style="font-size:12px;color:#475569;margin-top:4px">' + esc(c.detail) + '</div></div>';
           }).join('');
         }).catch(function () { });
       }
+
+      function verifyBackupFile(filename) {
+        var box = document.getElementById('ops-verify-result');
+        var payload = filename ? { filename: filename } : {};
+        fetch('/api/admin/backups/verify', {
+          method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken }, body: JSON.stringify(payload)
+        }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (res) {
+          if (res.ok && res.d.verification) {
+            var v = res.d.verification;
+            var isOk = v.status === 'ok';
+            if (box) {
+              box.style.background = isOk ? '#ecfdf5' : '#fef2f2';
+              box.style.border = '1px solid ' + (isOk ? '#a7f3d0' : '#fecaca');
+              box.style.color = isOk ? '#047857' : '#b91c1c';
+              box.textContent = (isOk ? 'VERIFIED OK: ' : 'CORRUPT: ') + (v.filename || 'latest') + ' | integrity=' + v.integrity_check + ' | sha256=' + String(v.sha256 || '').slice(0, 16) + '... (match=' + v.sha256_verified + ')';
+              box.classList.remove('hidden');
+            }
+            toast(isOk ? ('Verified ' + (v.filename || 'backup') + ' OK!') : 'Backup integrity failed!', isOk ? '' : 'red');
+          } else {
+            toast((res.d && res.d.error) || 'Verification failed', 'red');
+          }
+        });
+      }
+
+      document.getElementById('admin-verify-backup-btn').addEventListener('click', function () { verifyBackupFile(''); });
 
       document.getElementById('admin-run-backup-btn').addEventListener('click', function () {
         fetch('/api/admin/backup', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken }, body: '{}' })

@@ -1781,7 +1781,7 @@ def run_audit() -> Dict[str, Any]:
                 f"maint_on_occupied={st_maint_occ}, race_201={ipd_race_codes.count(201)}/409={ipd_race_codes.count(409)}, discharge={st_disch_ok} (INR {disch_obj.get('bed_charges_inr')}), dup_discharge={st_disch_dup}",
             )
 
-            # 65. Public Teleconsultation, Bilingual Toggle, WhatsApp UI, Honeypot & Zero CDN Integrity
+            # 65. Public Teleconsultation, Bilingual Toggle, WhatsApp, Staff Modules, Honeypot & Zero CDN
             pub_ui_ok = (
                 'id="book-ctype"' in b_pub_home
                 and 'id="book-website"' in b_pub_home
@@ -1796,12 +1796,16 @@ def run_audit() -> Dict[str, Any]:
                 and 'id="notify-channel"' in b_staff_pg
                 and '<option value="whatsapp"' in b_staff_pg
                 and '<option value="both"' in b_staff_pg
+                and 'id="sec-ipd"' in b_staff_pg
+                and 'id="sec-holidays"' in b_staff_pg
+                and 'id="staff-mfa-setup-box"' in b_staff_pg
+                and 'id="staff-totp"' in b_staff_pg
                 and "cdn.tailwindcss.com" not in b_pub_home
             )
             record(
-                "Public Teleconsultation, Bilingual Toggle, WhatsApp UI, Honeypot & Zero CDN",
+                "Public Teleconsultation, Bilingual Toggle, WhatsApp & Staff UI Integrity",
                 pub_ui_ok,
-                f"book_ctype={'book-ctype' in b_pub_home}, honeypot_ui={'book-website' in b_pub_home}, i18n={'lang-toggle-btn' in b_pub_home and 'applyLanguage' in site_js}, wa_ui={'book-whatsapp' in b_pub_home and 'notify-channel' in b_staff_pg}, no_cdn={'cdn.tailwindcss.com' not in b_pub_home}",
+                f"book_ctype={'book-ctype' in b_pub_home}, honeypot_ui={'book-website' in b_pub_home}, i18n={'lang-toggle-btn' in b_pub_home and 'applyLanguage' in site_js}, wa_ui={'book-whatsapp' in b_pub_home and 'notify-channel' in b_staff_pg}, staff_ui={'sec-ipd' in b_staff_pg and 'staff-totp' in b_staff_pg}, no_cdn={'cdn.tailwindcss.com' not in b_pub_home}",
             )
 
             # 66. Session Epoch Invalidation, Token Rotation & Password DoS / Common-Password Cap
@@ -2169,11 +2173,49 @@ def run_audit() -> Dict[str, Any]:
             )
             from backup_db import verify_backup_file
             with tempfile.TemporaryDirectory(prefix="rmp_bk72_", ignore_cleanup_errors=True) as tmp_bk:
-                bk_res = run_backup(db_path=cfg.db_path, backup_dir=tmp_bk)
-                ver_ok = verify_backup_file(bk_res["backup_file"])
-                with open(bk_res["backup_file"] + ".sha256", "w", encoding="utf-8") as sf:
-                    sf.write("0" * 64 + "  tampered.db\n")
-                ver_tamper = verify_backup_file(bk_res["backup_file"])
+                prev_bk_dir = os.environ.get("BACKUP_DIR")
+                os.environ["BACKUP_DIR"] = tmp_bk
+                try:
+                    bk_res = run_backup(db_path=cfg.db_path, backup_dir=tmp_bk)
+                    bk_fname = os.path.basename(bk_res["backup_file"])
+                    ver_ok = verify_backup_file(bk_res["backup_file"])
+                    st_bv_doc, _, _ = http_req(
+                        port,
+                        "POST",
+                        "/api/admin/backups/verify",
+                        body={},
+                        headers={"Cookie": rohan_cookie, "X-CSRF-Token": rohan_csrf},
+                    )
+                    st_bv_nocsrf, _, _ = http_req(
+                        port,
+                        "POST",
+                        "/api/admin/backups/verify",
+                        body={},
+                        headers={"Cookie": admin_cookie},
+                    )
+                    st_bv_trav, _, _ = http_req(
+                        port,
+                        "POST",
+                        "/api/admin/backups/verify",
+                        body={"filename": "../hospital.db"},
+                        headers={"Cookie": admin_cookie, "X-CSRF-Token": admin_csrf},
+                    )
+                    st_bv_adm, _, b_bv_adm = http_req(
+                        port,
+                        "POST",
+                        "/api/admin/backups/verify",
+                        body={"filename": bk_fname},
+                        headers={"Cookie": admin_cookie, "X-CSRF-Token": admin_csrf},
+                    )
+                    bv_obj = json.loads(b_bv_adm or "{}").get("verification", {})
+                    with open(bk_res["backup_file"] + ".sha256", "w", encoding="utf-8") as sf:
+                        sf.write("0" * 64 + "  tampered.db\n")
+                    ver_tamper = verify_backup_file(bk_res["backup_file"])
+                finally:
+                    if prev_bk_dir is None:
+                        os.environ.pop("BACKUP_DIR", None)
+                    else:
+                        os.environ["BACKUP_DIR"] = prev_bk_dir
             record(
                 "Razorpay Failed-Webhook Guard & SHA-256 Backup Verification",
                 st_ol72 == 201
@@ -2181,12 +2223,17 @@ def run_audit() -> Dict[str, Any]:
                 and json.loads(b_wh_fail or "{}").get("paid") is False
                 and bool(pay72_st and pay72_st[0] == "PENDING")
                 and st_bk_doc == 403
+                and st_bv_doc == 403
+                and st_bv_nocsrf == 403
+                and st_bv_trav == 400
+                and st_bv_adm == 200
+                and bv_obj.get("status") == "ok"
                 and bk_res["integrity_check"] == "ok"
                 and ver_ok["status"] == "ok"
                 and ver_ok["sha256_verified"] is True
                 and ver_tamper["status"] == "corrupt"
                 and ver_tamper["sha256_verified"] is False,
-                f"wh_fail_paid={json.loads(b_wh_fail or '{}').get('paid')}, db_st={pay72_st[0] if pay72_st else None}, bk_doc={st_bk_doc}, ver={ver_ok['status']}/{ver_tamper['status']}",
+                f"wh_fail_paid={json.loads(b_wh_fail or '{}').get('paid')}, db_st={pay72_st[0] if pay72_st else None}, bk_doc={st_bk_doc}, api_verify={st_bv_doc}/{st_bv_trav}/{st_bv_adm} ({bv_obj.get('status')}), ver={ver_ok['status']}/{ver_tamper['status']}",
             )
 
             # 73. Production Go-Live Preflight Audit, Secret Non-Leakage & Docker Coverage
@@ -2205,6 +2252,7 @@ def run_audit() -> Dict[str, Any]:
                 and os.path.isfile(os.path.join(BASE_DIR, "preflight.py"))
                 and 'id="sec-privacy"' in adm_html
                 and 'id="sec-ops"' in adm_html
+                and 'id="admin-verify-backup-btn"' in adm_html
                 and 'id="adm-mfa-form"' in adm_html
             )
             record(

@@ -1,133 +1,852 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#00768A" />
   <link rel="manifest" href="/manifest.json" />
   <title>Doctor &amp; Staff Portal — Shri R.M. Patil Multi Speciality Hospital</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 64 64%27%3E%3Crect width=%2764%27 height=%2764%27 rx=%2716%27 fill=%27%2300768A%27/%3E%3Cpath d=%27M27 14h10v13h13v10H37v13H27V37H14V27h13z%27 fill=%27%23fff%27/%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" media="print" onload="this.media='all'" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"
+    media="print" onload="this.media='all'" />
   <style>
-    *,*::before,*::after{box-sizing:border-box}
-    html{font-family:'Inter',system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;-webkit-text-size-adjust:100%}
-    body{margin:0;background:#f1f5f9;color:#0f172a;line-height:1.5;overflow-x:hidden}
-    a{color:inherit;text-decoration:none}
-    button,input,select,textarea{font-family:inherit}
-    .hidden{display:none!important}
-
-    /* Login Screen */
-    .login-wrap{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px 16px;background:linear-gradient(135deg,#0B1242 0%,#005B6B 60%,#00768A 100%)}
-    .login-card{background:#fff;border-radius:24px;max-width:440px;width:100%;padding:32px 26px;box-shadow:0 24px 60px rgba(0,0,0,.32)}
-    .login-brand{display:flex;align-items:center;gap:12px;margin-bottom:22px}
-    .brand-mark{width:44px;height:44px;border-radius:14px;background:#00768A;color:#fff;font-weight:900;font-size:22px;display:flex;align-items:center;justify-content:center;flex-shrink:0}
-    .login-title{margin:0;font-size:20px;font-weight:900;color:#0f172a}
-    .login-sub{font-size:12.5px;color:#64748b;margin-top:2px}
-    .fld{margin-bottom:14px}
-    .fld label{display:block;font-size:11.5px;font-weight:800;text-transform:uppercase;letter-spacing:.04em;color:#475569;margin-bottom:6px}
-    .inp,.sel,.txt{width:100%;padding:11px 13px;border-radius:12px;border:1px solid #cbd5e1;font-size:14px;background:#fff;color:#0f172a}
-    .inp:focus,.sel:focus,.txt:focus{outline:2px solid #00768A;border-color:#00768A}
-    .btn-primary{width:100%;padding:13px 18px;border-radius:999px;border:0;background:#00768A;color:#fff;font-size:14.5px;font-weight:800;cursor:pointer;box-shadow:0 6px 16px rgba(0,118,138,.25)}
-    .btn-primary:hover{background:#005B6B}
-    .btn-gold{padding:10px 16px;border-radius:10px;border:0;background:#F4B400;color:#0f172a;font-size:13px;font-weight:800;cursor:pointer}
-    .btn-gold:hover{background:#e0a400}
-    .btn-teal{padding:9px 14px;border-radius:10px;border:0;background:#00768A;color:#fff;font-size:12.5px;font-weight:700;cursor:pointer}
-    .btn-teal:hover{background:#005B6B}
-    .btn-out{padding:8px 12px;border-radius:10px;border:1px solid #cbd5e1;background:#fff;color:#334155;font-size:12px;font-weight:700;cursor:pointer}
-    .btn-red{padding:8px 12px;border-radius:10px;border:1px solid #fecaca;background:#fef2f2;color:#b91c1c;font-size:12px;font-weight:700;cursor:pointer}
-    .err-box{background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;border-radius:12px;padding:10px 13px;font-size:13px;font-weight:600;margin-bottom:14px}
-    .ok-box{background:#ecfdf5;border:1px solid #a7f3d0;color:#047857;border-radius:12px;padding:10px 13px;font-size:13px;font-weight:600;margin-bottom:14px}
-    .login-links{margin-top:16px;display:flex;justify-content:space-between;align-items:center;font-size:12.5px;color:#00768A;font-weight:600}
-    .login-links button{background:none;border:0;color:#00768A;font-weight:700;cursor:pointer;padding:0}
-    .sec-note{margin-top:16px;padding:10px 12px;border-radius:12px;background:#f8fafc;border:1px solid #e2e8f0;font-size:11.5px;color:#64748b}
-
-    /* Authenticated Portal Shell */
-    .shell{display:flex;min-height:100vh}
-    .sidebar{width:262px;background:#0B1242;color:#cbd5e1;display:flex;flex-direction:column;position:fixed;inset:0 auto 0 0;z-index:50;transform:translateX(-100%);transition:transform .2s ease}
-    .sidebar.open{transform:translateX(0)}
-    .sb-backdrop{position:fixed;inset:0;background:rgba(15,23,42,.55);z-index:45;display:none}
-    .sb-backdrop.open{display:block}
-    .sb-head{padding:20px 18px;border-bottom:1px solid rgba(255,255,255,.1);display:flex;align-items:center;gap:12px}
-    .sb-logo{width:40px;height:40px;border-radius:12px;background:#00768A;color:#fff;font-weight:900;font-size:20px;display:flex;align-items:center;justify-content:center;flex-shrink:0}
-    .sb-title{font-weight:800;color:#fff;font-size:14.5px;line-height:1.2}
-    .sb-sub{font-size:11px;color:#5eead4;font-weight:600;margin-top:2px}
-    .sb-nav{flex:1;padding:14px 12px;display:flex;flex-direction:column;gap:4px;overflow-y:auto}
-    .sb-group{font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:.1em;color:#64748b;padding:12px 10px 4px}
-    .sb-btn{display:flex;align-items:center;justify-content:space-between;width:100%;padding:11px 12px;border-radius:12px;border:0;background:transparent;color:#cbd5e1;font-size:13.5px;font-weight:600;cursor:pointer;text-align:left;transition:all .15s}
-    .sb-btn:hover{background:rgba(255,255,255,.08);color:#fff}
-    .sb-btn.active{background:#00768A;color:#fff;font-weight:700;box-shadow:0 4px 12px rgba(0,118,138,.35)}
-    .sb-foot{padding:14px 12px;border-top:1px solid rgba(255,255,255,.1);display:flex;flex-direction:column;gap:8px}
-    .sb-link{display:block;padding:9px 12px;border-radius:10px;background:rgba(255,255,255,.08);color:#e2e8f0;font-size:12.5px;font-weight:600;text-align:center}
-    .sb-link:hover{background:rgba(255,255,255,.16);color:#fff}
-    .sb-logout{padding:9px 12px;border-radius:10px;border:1px solid rgba(248,113,113,.4);background:rgba(239,68,68,.12);color:#fca5a5;font-size:12.5px;font-weight:700;cursor:pointer}
-    .sb-logout:hover{background:rgba(239,68,68,.25);color:#fff}
-
-    .main{flex:1;display:flex;flex-direction:column;min-width:0}
-    .topbar{position:sticky;top:0;z-index:30;background:#fff;border-bottom:1px solid #e2e8f0;padding:12px 18px;display:flex;align-items:center;justify-content:space-between;gap:10px}
-    .tb-left{display:flex;align-items:center;gap:12px;min-width:0}
-    .tb-menu{width:40px;height:40px;border-radius:10px;border:1px solid #cbd5e1;background:#fff;color:#334155;cursor:pointer;display:flex;align-items:center;justify-content:center}
-    .tb-h1{margin:0;font-size:17px;font-weight:800;color:#0f172a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-    .tb-right{display:flex;align-items:center;gap:8px}
-    .cmd-trigger{display:inline-flex;align-items:center;gap:6px;padding:8px 12px;border-radius:10px;border:1px solid #cbd5e1;background:#f8fafc;color:#475569;font-size:12px;font-weight:600;cursor:pointer}
-    .cmd-trigger kbd{font-size:10px;padding:2px 5px;border-radius:5px;background:#fff;border:1px solid #cbd5e1}
-    .role-pill{padding:6px 12px;border-radius:999px;background:#f0fdfa;border:1px solid #99f6e4;color:#00768A;font-size:11.5px;font-weight:800;text-transform:uppercase}
-
-    .content{padding:20px 18px 44px;max-width:1280px;width:100%;margin:0 auto;display:flex;flex-direction:column;gap:20px}
-    .kpi-grid{display:grid;grid-template-columns:1fr;gap:14px}
-    .kpi{background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:18px;box-shadow:0 1px 4px rgba(15,23,42,.04)}
-    .kpi-k{font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.05em;color:#64748b}
-    .kpi-v{font-size:25px;font-weight:900;color:#0f172a;margin-top:6px}
-    .kpi-v.teal{color:#00768A}
-    .kpi-v.green{color:#047857}
-    .kpi-v.amber{color:#b45309}
-
-    .panel{background:#fff;border:1px solid #e2e8f0;border-radius:18px;overflow:hidden;box-shadow:0 2px 8px rgba(15,23,42,.04)}
-    .panel-head{padding:16px 20px;border-bottom:1px solid #e2e8f0;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}
-    .panel-title{margin:0;font-size:16px;font-weight:800;color:#0f172a}
-    .panel-sub{font-size:12px;color:#64748b;margin-top:2px}
-    .panel-body{padding:18px 20px}
-    .grid-2{display:grid;grid-template-columns:1fr;gap:14px}
-    .grid-3{display:grid;grid-template-columns:1fr;gap:12px}
-    .table-wrap{overflow-x:auto}
-    table{width:100%;border-collapse:collapse;font-size:13px;min-width:600px}
-    th{text-align:left;padding:11px 14px;background:#f8fafc;color:#475569;font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.05em;border-bottom:1px solid #e2e8f0}
-    td{padding:12px 14px;border-bottom:1px solid #f1f5f9;color:#1e293b}
-    tr:hover td{background:#f8fafc}
-    .badge{display:inline-block;padding:3px 10px;border-radius:999px;font-size:11px;font-weight:800;text-transform:uppercase}
-    .b-green{background:#dcfce7;color:#166534}
-    .b-blue{background:#dbeafe;color:#1e40af}
-    .b-red{background:#fee2e2;color:#991b1b}
-    .b-amber{background:#fef3c7;color:#92400e}
-    .empty{padding:26px;text-align:center;color:#64748b;font-size:13.5px}
-
-    /* Modals */
-    .modal-bg{position:fixed;inset:0;z-index:80;background:rgba(15,23,42,.62);display:flex;align-items:flex-start;justify-content:center;padding:12vh 16px}
-    .modal-box{background:#fff;border-radius:16px;max-width:480px;width:100%;box-shadow:0 24px 60px rgba(0,0,0,.3);overflow:hidden;border:1px solid #e2e8f0}
-    .cmd-inp{width:100%;padding:14px 16px;border:0;border-bottom:1px solid #e2e8f0;font-size:14.5px;outline:none}
-    .cmd-list{max-height:280px;overflow-y:auto;padding:8px}
-    .cmd-item{display:block;width:100%;text-align:left;padding:10px 12px;border:0;border-radius:10px;background:transparent;font-size:13.5px;font-weight:600;color:#1e293b;cursor:pointer}
-    .cmd-item:hover{background:#f0fdfa;color:#00768A}
-    .chip{padding:6px 12px;border-radius:999px;border:1px solid #cbd5e1;background:#f8fafc;color:#0f172a;font-size:12px;font-weight:600;cursor:pointer}
-    .chip:hover{background:#f0fdfa;border-color:#00768A;color:#00768A}
-    #toast-container{position:fixed;bottom:18px;right:18px;z-index:95;display:flex;flex-direction:column;gap:8px;max-width:360px}
-    .toast{border-radius:12px;padding:11px 14px;font-size:12.5px;font-weight:700;color:#fff;background:#00768A;box-shadow:0 10px 25px rgba(0,0,0,.22)}
-    .toast.red{background:#dc2626}
-    .toast.amber{background:#b45309}
-
-    @media(min-width:640px){
-      .kpi-grid{grid-template-columns:repeat(2,1fr)}
-      .grid-2{grid-template-columns:repeat(2,1fr)}
-      .grid-3{grid-template-columns:repeat(3,1fr)}
+    *,
+    *::before,
+    *::after {
+      box-sizing: border-box
     }
-    @media(min-width:1024px){
-      .sidebar{transform:translateX(0);position:sticky;top:0;height:100vh}
-      .tb-menu,.sb-backdrop{display:none!important}
-      .kpi-grid{grid-template-columns:repeat(4,1fr)}
-      .content{padding:24px 28px 48px}
+
+    html {
+      font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      -webkit-text-size-adjust: 100%
+    }
+
+    body {
+      margin: 0;
+      background: #f1f5f9;
+      color: #0f172a;
+      line-height: 1.5;
+      overflow-x: hidden
+    }
+
+    a {
+      color: inherit;
+      text-decoration: none
+    }
+
+    button,
+    input,
+    select,
+    textarea {
+      font-family: inherit
+    }
+
+    .hidden {
+      display: none !important
+    }
+
+    /* Sign-In View */
+    .login-wrap {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px 16px;
+      background: linear-gradient(135deg, #0B1242 0%, #005B6B 60%, #00768A 100%)
+    }
+
+    .login-card {
+      background: #fff;
+      border-radius: 24px;
+      max-width: 450px;
+      width: 100%;
+      padding: 32px 26px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, .32)
+    }
+
+    .login-brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 20px
+    }
+
+    .brand-mark {
+      width: 44px;
+      height: 44px;
+      border-radius: 14px;
+      background: #00768A;
+      color: #fff;
+      font-weight: 900;
+      font-size: 22px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0
+    }
+
+    .login-title {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 900;
+      color: #0f172a
+    }
+
+    .login-sub {
+      font-size: 12.5px;
+      color: #64748b;
+      margin-top: 2px
+    }
+
+    .fld {
+      margin-bottom: 13px
+    }
+
+    .fld label {
+      display: block;
+      font-size: 11px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: .04em;
+      color: #475569;
+      margin-bottom: 5px
+    }
+
+    .inp,
+    .sel,
+    .txt {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid #cbd5e1;
+      font-size: 13.5px;
+      background: #fff;
+      color: #0f172a
+    }
+
+    .inp:focus,
+    .sel:focus,
+    .txt:focus {
+      outline: 2px solid #00768A;
+      border-color: #00768A
+    }
+
+    .btn-primary {
+      width: 100%;
+      padding: 12px 18px;
+      border-radius: 999px;
+      border: 0;
+      background: #00768A;
+      color: #fff;
+      font-size: 14px;
+      font-weight: 800;
+      cursor: pointer;
+      box-shadow: 0 6px 16px rgba(0, 118, 138, .25)
+    }
+
+    .btn-primary:hover {
+      background: #005B6B
+    }
+
+    .btn-gold {
+      padding: 9px 15px;
+      border-radius: 10px;
+      border: 0;
+      background: #F4B400;
+      color: #0f172a;
+      font-size: 12.5px;
+      font-weight: 800;
+      cursor: pointer
+    }
+
+    .btn-gold:hover {
+      background: #e0a400
+    }
+
+    .btn-teal {
+      padding: 9px 14px;
+      border-radius: 10px;
+      border: 0;
+      background: #00768A;
+      color: #fff;
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer
+    }
+
+    .btn-teal:hover {
+      background: #005B6B
+    }
+
+    .btn-out {
+      padding: 7px 11px;
+      border-radius: 8px;
+      border: 1px solid #cbd5e1;
+      background: #fff;
+      color: #334155;
+      font-size: 11.5px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center
+    }
+
+    .btn-red {
+      padding: 7px 11px;
+      border-radius: 8px;
+      border: 1px solid #fecaca;
+      background: #fef2f2;
+      color: #b91c1c;
+      font-size: 11.5px;
+      font-weight: 700;
+      cursor: pointer
+    }
+
+    .err-box {
+      background: #fef2f2;
+      border: 1px solid #fecaca;
+      color: #b91c1c;
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 12.5px;
+      font-weight: 600;
+      margin-bottom: 12px
+    }
+
+    .ok-box {
+      background: #ecfdf5;
+      border: 1px solid #a7f3d0;
+      color: #047857;
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 12.5px;
+      font-weight: 600;
+      margin-bottom: 12px
+    }
+
+    .login-links {
+      margin-top: 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12.5px;
+      color: #00768A;
+      font-weight: 700
+    }
+
+    .login-links button {
+      background: none;
+      border: 0;
+      color: #00768A;
+      font-weight: 700;
+      cursor: pointer;
+      padding: 0
+    }
+
+    .sec-note {
+      margin-top: 14px;
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      font-size: 11.5px;
+      color: #64748b
+    }
+
+    /* Authenticated Role-Scoped Workspace */
+    .shell {
+      display: flex;
+      min-height: 100vh
+    }
+
+    .sidebar {
+      width: 264px;
+      background: #0B1242;
+      color: #cbd5e1;
+      display: flex;
+      flex-direction: column;
+      position: fixed;
+      inset: 0 auto 0 0;
+      z-index: 50;
+      transform: translateX(-100%);
+      transition: transform .2s ease
+    }
+
+    .sidebar.open {
+      transform: translateX(0)
+    }
+
+    .sb-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, .55);
+      z-index: 45;
+      display: none
+    }
+
+    .sb-backdrop.open {
+      display: block
+    }
+
+    .sb-head {
+      padding: 20px 18px;
+      border-bottom: 1px solid rgba(255, 255, 255, .1);
+      display: flex;
+      align-items: center;
+      gap: 12px
+    }
+
+    .sb-logo {
+      width: 40px;
+      height: 40px;
+      border-radius: 12px;
+      background: #00768A;
+      color: #fff;
+      font-weight: 900;
+      font-size: 20px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0
+    }
+
+    .sb-title {
+      font-weight: 800;
+      color: #fff;
+      font-size: 14.5px;
+      line-height: 1.2
+    }
+
+    .sb-sub {
+      font-size: 11px;
+      color: #5eead4;
+      font-weight: 600;
+      margin-top: 2px
+    }
+
+    .sb-nav {
+      flex: 1;
+      padding: 14px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      overflow-y: auto
+    }
+
+    .sb-group {
+      font-size: 10px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: .1em;
+      color: #64748b;
+      padding: 10px 10px 3px
+    }
+
+    .sb-btn {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      width: 100%;
+      padding: 11px 12px;
+      border-radius: 12px;
+      border: 0;
+      background: transparent;
+      color: #cbd5e1;
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+      text-align: left;
+      transition: all .15s
+    }
+
+    .sb-btn:hover {
+      background: rgba(255, 255, 255, .08);
+      color: #fff
+    }
+
+    .sb-btn.active {
+      background: #00768A;
+      color: #fff;
+      font-weight: 700;
+      box-shadow: 0 4px 12px rgba(0, 118, 138, .35)
+    }
+
+    .sb-foot {
+      padding: 14px 12px;
+      border-top: 1px solid rgba(255, 255, 255, .1);
+      display: flex;
+      flex-direction: column;
+      gap: 8px
+    }
+
+    .sb-link {
+      display: block;
+      padding: 9px 12px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, .08);
+      color: #e2e8f0;
+      font-size: 12.5px;
+      font-weight: 600;
+      text-align: center
+    }
+
+    .sb-link:hover {
+      background: rgba(255, 255, 255, .16);
+      color: #fff
+    }
+
+    .sb-logout {
+      padding: 9px 12px;
+      border-radius: 10px;
+      border: 1px solid rgba(248, 113, 113, .4);
+      background: rgba(239, 68, 68, .12);
+      color: #fca5a5;
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer
+    }
+
+    .sb-logout:hover {
+      background: rgba(239, 68, 68, .25);
+      color: #fff
+    }
+
+    .main {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      min-width: 0
+    }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      background: #fff;
+      border-bottom: 1px solid #e2e8f0;
+      padding: 12px 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px
+    }
+
+    .tb-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0
+    }
+
+    .tb-menu {
+      width: 40px;
+      height: 40px;
+      border-radius: 10px;
+      border: 1px solid #cbd5e1;
+      background: #fff;
+      color: #334155;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center
+    }
+
+    .tb-h1 {
+      margin: 0;
+      font-size: 17px;
+      font-weight: 800;
+      color: #0f172a;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis
+    }
+
+    .tb-right {
+      display: flex;
+      align-items: center;
+      gap: 8px
+    }
+
+    .cmd-trigger {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 8px 12px;
+      border-radius: 10px;
+      border: 1px solid #cbd5e1;
+      background: #f8fafc;
+      color: #475569;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer
+    }
+
+    .cmd-trigger kbd {
+      font-size: 10px;
+      padding: 2px 5px;
+      border-radius: 5px;
+      background: #fff;
+      border: 1px solid #cbd5e1
+    }
+
+    .role-pill {
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: #f0fdfa;
+      border: 1px solid #99f6e4;
+      color: #00768A;
+      font-size: 11px;
+      font-weight: 800;
+      text-transform: uppercase
+    }
+
+    .content {
+      padding: 20px 18px 44px;
+      max-width: 1280px;
+      width: 100%;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 20px
+    }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 14px
+    }
+
+    .kpi {
+      background: #fff;
+      border: 1px solid #e2e8f0;
+      border-radius: 16px;
+      padding: 16px;
+      box-shadow: 0 1px 4px rgba(15, 23, 42, .04)
+    }
+
+    .kpi-k {
+      font-size: 11px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: .05em;
+      color: #64748b
+    }
+
+    .kpi-v {
+      font-size: 24px;
+      font-weight: 900;
+      color: #0f172a;
+      margin-top: 5px
+    }
+
+    .kpi-v.teal {
+      color: #00768A
+    }
+
+    .kpi-v.green {
+      color: #047857
+    }
+
+    .kpi-v.amber {
+      color: #b45309
+    }
+
+    .panel {
+      background: #fff;
+      border: 1px solid #e2e8f0;
+      border-radius: 18px;
+      overflow: hidden;
+      box-shadow: 0 2px 8px rgba(15, 23, 42, .04)
+    }
+
+    .panel-head {
+      padding: 16px 20px;
+      border-bottom: 1px solid #e2e8f0;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px
+    }
+
+    .panel-title {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 800;
+      color: #0f172a
+    }
+
+    .panel-sub {
+      font-size: 12px;
+      color: #64748b;
+      margin-top: 2px
+    }
+
+    .panel-body {
+      padding: 18px 20px
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 16px
+    }
+
+    .grid-4 {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+      gap: 12px
+    }
+
+    .med-card {
+      border: 1px solid #e2e8f0;
+      border-radius: 14px;
+      padding: 14px;
+      background: #f8fafc;
+      display: flex;
+      flex-direction: column;
+      gap: 8px
+    }
+
+    .med-card.low {
+      border-color: #f59e0b;
+      background: #fffbeb
+    }
+
+    .chip {
+      padding: 6px 12px;
+      border-radius: 999px;
+      border: 1px solid #cbd5e1;
+      background: #f8fafc;
+      color: #0f172a;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer
+    }
+
+    .chip:hover {
+      background: #f0fdfa;
+      border-color: #00768A;
+      color: #00768A
+    }
+
+    .table-wrap {
+      overflow-x: auto
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+      min-width: 620px
+    }
+
+    th {
+      text-align: left;
+      padding: 11px 14px;
+      background: #f8fafc;
+      color: #475569;
+      font-size: 11px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: .05em;
+      border-bottom: 1px solid #e2e8f0
+    }
+
+    td {
+      padding: 12px 14px;
+      border-bottom: 1px solid #f1f5f9;
+      color: #1e293b;
+      vertical-align: middle
+    }
+
+    tr:hover td {
+      background: #f8fafc
+    }
+
+    .badge {
+      display: inline-block;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 10.5px;
+      font-weight: 800;
+      text-transform: uppercase
+    }
+
+    .b-green {
+      background: #dcfce7;
+      color: #166534
+    }
+
+    .b-blue {
+      background: #dbeafe;
+      color: #1e40af
+    }
+
+    .b-red {
+      background: #fee2e2;
+      color: #991b1b
+    }
+
+    .b-amber {
+      background: #fef3c7;
+      color: #92400e
+    }
+
+    .b-teal {
+      background: #ccfbf1;
+      color: #115e59
+    }
+
+    .empty {
+      padding: 24px;
+      text-align: center;
+      color: #64748b;
+      font-size: 13px
+    }
+
+    .row-card {
+      padding: 12px 14px;
+      border-radius: 12px;
+      border: 1px solid #e2e8f0;
+      background: #f8fafc;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px
+    }
+
+    .form-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: end;
+      margin-bottom: 16px
+    }
+
+    /* Modals & Toasts */
+    .modal-bg {
+      position: fixed;
+      inset: 0;
+      z-index: 80;
+      background: rgba(15, 23, 42, .62);
+      display: flex;
+      align-items: flex-start;
+      justify-content: center;
+      padding: 10vh 16px
+    }
+
+    .modal-box {
+      background: #fff;
+      border-radius: 16px;
+      max-width: 490px;
+      width: 100%;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, .3);
+      overflow: hidden;
+      border: 1px solid #e2e8f0
+    }
+
+    .cmd-inp {
+      width: 100%;
+      padding: 14px 16px;
+      border: 0;
+      border-bottom: 1px solid #e2e8f0;
+      font-size: 14px;
+      outline: none
+    }
+
+    .cmd-list {
+      max-height: 280px;
+      overflow-y: auto;
+      padding: 8px
+    }
+
+    .cmd-item {
+      display: block;
+      width: 100%;
+      text-align: left;
+      padding: 10px 12px;
+      border: 0;
+      border-radius: 10px;
+      background: transparent;
+      font-size: 13.5px;
+      font-weight: 600;
+      color: #1e293b;
+      cursor: pointer
+    }
+
+    .cmd-item:hover {
+      background: #f0fdfa;
+      color: #00768A
+    }
+
+    #toast-container {
+      position: fixed;
+      bottom: 18px;
+      right: 18px;
+      z-index: 95;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-width: 360px
+    }
+
+    .toast {
+      border-radius: 12px;
+      padding: 11px 14px;
+      font-size: 12.5px;
+      font-weight: 700;
+      color: #fff;
+      background: #00768A;
+      box-shadow: 0 10px 25px rgba(0, 0, 0, .22)
+    }
+
+    .toast.red {
+      background: #dc2626
+    }
+
+    .toast.amber {
+      background: #b45309
+    }
+
+    @media(min-width:640px) {
+      .kpi-grid {
+        grid-template-columns: repeat(2, 1fr)
+      }
+
+      .grid-2 {
+        grid-template-columns: repeat(2, 1fr)
+      }
+    }
+
+    @media(min-width:1024px) {
+      .sidebar {
+        transform: translateX(0);
+        position: sticky;
+        top: 0;
+        height: 100vh
+      }
+
+      .tb-menu,
+      .sb-backdrop {
+        display: none !important
+      }
+
+      .kpi-grid {
+        grid-template-columns: repeat(4, 1fr)
+      }
+
+      .content {
+        padding: 24px 28px 48px
+      }
     }
   </style>
 </head>
+
 <body>
   <div id="toast-container" role="status" aria-live="polite"></div>
 
@@ -142,39 +861,45 @@
         </div>
       </div>
 
-      <!-- Standard Login Form -->
       <form id="staff-login-form">
         <div id="login-error" class="hidden err-box" role="alert"></div>
         <div class="fld">
           <label for="staff-user">Staff Username</label>
-          <input type="text" id="staff-user" class="inp" required placeholder="e.g. dr_rohan, reception, billing, nurse, admin" autocomplete="username" />
+          <input type="text" id="staff-user" class="inp" required
+            placeholder="e.g. dr_rohan, reception, billing, nurse, admin" autocomplete="username" />
         </div>
         <div class="fld">
           <label for="staff-pass">Password</label>
-          <input type="password" id="staff-pass" class="inp" required placeholder="Enter your password" autocomplete="current-password" />
+          <input type="password" id="staff-pass" class="inp" required placeholder="Enter your password"
+            autocomplete="current-password" />
+        </div>
+        <div id="staff-mfa-wrap" class="fld hidden">
+          <label for="staff-totp">2FA Authenticator Code (6 digits)</label>
+          <input type="text" id="staff-totp" class="inp" inputmode="numeric" maxlength="6" pattern="[0-9]{6}"
+            placeholder="123456" autocomplete="one-time-code" />
         </div>
         <button type="submit" id="login-submit-btn" class="btn-primary">Sign In Securely</button>
       </form>
 
-      <!-- Forgot Password Recovery Form -->
       <form id="forgot-form" class="hidden">
         <div id="forgot-msg" class="hidden ok-box"></div>
         <div id="forgot-err" class="hidden err-box"></div>
         <div class="fld">
-          <label for="fp-user">Username or Registered Gmail / Mobile</label>
-          <input type="text" id="fp-user" class="inp" required placeholder="Enter username or registered Gmail/phone" />
+          <label for="fp-user">Staff Username</label>
+          <input type="text" id="fp-user" class="inp" required placeholder="e.g. dr_rohan" />
         </div>
-        <button type="submit" class="btn-primary">Request Single-Use Reset OTP</button>
+        <div class="fld">
+          <label for="fp-contact">Registered Gmail or 10-Digit Mobile</label>
+          <input type="text" id="fp-contact" class="inp" required placeholder="name@gmail.com or 98xxxxxxxx" />
+        </div>
+        <button type="submit" class="btn-primary">Request Single-Use 6-Digit OTP</button>
         <div id="reset-step" class="hidden" style="margin-top:14px;padding-top:14px;border-top:1px solid #e2e8f0">
-          <div class="fld">
-            <label for="fp-otp">Reset OTP</label>
-            <input type="text" id="fp-otp" class="inp" placeholder="Enter 6-digit OTP" />
-          </div>
-          <div class="fld">
-            <label for="fp-newpass">New Password (min 8 chars)</label>
-            <input type="password" id="fp-newpass" class="inp" placeholder="Enter new strong password" />
-          </div>
-          <button type="button" id="confirm-reset-btn" class="btn-gold" style="width:100%">Confirm Password Reset</button>
+          <div class="fld"><label for="fp-otp">6-Digit OTP</label><input type="text" id="fp-otp" class="inp"
+              maxlength="6" pattern="[0-9]{6}" placeholder="123456" /></div>
+          <div class="fld"><label for="fp-newpass">New Password (8+ chars, letter &amp; digit)</label><input
+              type="password" id="fp-newpass" class="inp" minlength="8" placeholder="New strong password" /></div>
+          <button type="button" id="confirm-reset-btn" class="btn-gold" style="width:100%">Confirm Password
+            Reset</button>
         </div>
       </form>
 
@@ -184,16 +909,17 @@
       </div>
 
       <div class="sec-note">
-        Protected by salted <code>scrypt</code> hashing, signed <code>HttpOnly</code> cookies, CSRF tokens, and backend role verification. Your authorized dashboard opens automatically after sign-in.
+        Every doctor and staff member signs in with their own individual password. Protected by salted
+        <code>scrypt</code> hashing, signed <code>HttpOnly; SameSite=Strict</code> cookies, and backend RBAC isolation.
       </div>
     </div>
   </div>
 
-  <!-- VIEW 2: AUTHENTICATED ROLE-BASED WORKSPACE -->
+  <!-- VIEW 2: STRICTLY ROLE-SCOPED WORKSPACE -->
   <div id="portal-dashboard" class="hidden">
     <div id="sb-backdrop" class="sb-backdrop"></div>
     <div class="shell">
-      <aside id="sidebar" class="sidebar" aria-label="Staff Navigation">
+      <aside id="sidebar" class="sidebar" aria-label="Staff Role Navigation">
         <div class="sb-head">
           <div class="sb-logo">+</div>
           <div>
@@ -203,21 +929,26 @@
         </div>
 
         <nav class="sb-nav" id="sb-nav">
-          <div class="sb-group">Clinical &amp; Front Desk</div>
-          <button type="button" class="sb-btn active" data-sec="appointments" data-roles="admin,doctor,receptionist,billing,nurse">Appointments Queue</button>
-          <button type="button" class="sb-btn" data-sec="checkin" data-roles="admin,receptionist">QR Check-In &amp; Counter</button>
-          <button type="button" class="sb-btn" data-sec="prescriptions" data-roles="admin,doctor">Write Prescription</button>
-          <button type="button" class="sb-btn" data-sec="nurse" data-roles="admin,doctor,receptionist,nurse">Nurse Ward Alerts</button>
-
-          <div class="sb-group">Separate Modules</div>
-          <button type="button" class="sb-btn" data-sec="billing" data-roles="admin,billing">Hospital Billing</button>
-
-          <div class="sb-group">Account</div>
-          <button type="button" class="sb-btn" data-sec="profile" data-roles="admin,doctor,receptionist,billing,nurse">Recovery Gmail &amp; Phone</button>
+          <button type="button" class="sb-btn" data-sec="appointments"
+            data-roles="admin,doctor,receptionist,billing">Appointments</button>
+          <button type="button" class="sb-btn" data-sec="checkin" data-roles="admin,receptionist">QR Check-In</button>
+          <button type="button" class="sb-btn" data-sec="prescriptions" data-roles="doctor">Write Prescription</button>
+          <button type="button" class="sb-btn" data-sec="nurse" data-roles="admin,doctor,nurse">Ward Nurse
+            Alerts</button>
+          <button type="button" class="sb-btn" data-sec="ipd" data-roles="admin,doctor,nurse,receptionist,billing">IPD
+            Wards &amp; Beds</button>
+          <button type="button" class="sb-btn" data-sec="holidays" data-roles="admin,doctor">OPD Leave &amp;
+            Holidays</button>
+          <button type="button" class="sb-btn" data-sec="billing" data-roles="admin,billing,receptionist">Hospital
+            Billing &amp; Refunds</button>
+          <div class="sb-group">Account Security</div>
+          <button type="button" class="sb-btn" data-sec="profile"
+            data-roles="admin,doctor,receptionist,billing,nurse">My Password &amp; Recovery</button>
         </nav>
 
         <div class="sb-foot">
-          <a id="admin-center-link" href="/admin" class="hidden sb-link" style="background:#00768A;color:#fff">Admin Command Center</a>
+          <a id="admin-center-link" href="/admin" class="hidden sb-link" style="background:#00768A;color:#fff">Admin
+            Command Center</a>
           <a href="/" class="sb-link">Public Hospital Website</a>
           <button type="button" id="staff-logout-btn" class="sb-logout">Sign Out Securely</button>
         </div>
@@ -227,36 +958,51 @@
         <header class="topbar">
           <div class="tb-left">
             <button type="button" id="tb-menu-btn" class="tb-menu" aria-label="Toggle Menu">&#9776;</button>
-            <h1 class="tb-h1" id="page-title">Appointments Queue</h1>
+            <h1 class="tb-h1" id="page-title">Workspace</h1>
           </div>
           <div class="tb-right">
-            <button type="button" id="open-cmd-btn" class="cmd-trigger"><span>Quick Jump</span><kbd>Ctrl+K</kbd></button>
+            <button type="button" id="open-cmd-btn" class="cmd-trigger"><span>Quick
+                Jump</span><kbd>Ctrl+K</kbd></button>
             <button type="button" id="refresh-btn" class="btn-teal">Refresh</button>
             <span id="portal-role-badge" class="role-pill">STAFF</span>
           </div>
         </header>
 
         <main class="content">
-          <!-- KPI Strip -->
-          <div class="kpi-grid">
-            <div class="kpi"><div class="kpi-k">Today's Appointments</div><div class="kpi-v teal" id="kpi-daily">0</div></div>
-            <div class="kpi"><div class="kpi-k">Monthly Appointments</div><div class="kpi-v" id="kpi-monthly">0</div></div>
-            <div class="kpi"><div class="kpi-k">Signed-In Account</div><div class="kpi-v green" id="kpi-user" style="font-size:18px">-</div></div>
-            <div class="kpi"><div class="kpi-k">Assigned Role</div><div class="kpi-v amber" id="kpi-role" style="font-size:18px">-</div></div>
+          <!-- OPD KPI Strip (Hidden for Nurse) -->
+          <div id="kpi-strip" class="kpi-grid hidden">
+            <div class="kpi">
+              <div class="kpi-k">Today's Appointments</div>
+              <div class="kpi-v teal" id="kpi-daily">0</div>
+            </div>
+            <div class="kpi">
+              <div class="kpi-k">Monthly Appointments</div>
+              <div class="kpi-v" id="kpi-monthly">0</div>
+            </div>
+            <div class="kpi">
+              <div class="kpi-k">Signed-In Account</div>
+              <div class="kpi-v green" id="kpi-user" style="font-size:17px">-</div>
+            </div>
+            <div class="kpi">
+              <div class="kpi-k">Scope</div>
+              <div class="kpi-v amber" id="kpi-scope" style="font-size:16px">-</div>
+            </div>
           </div>
 
-          <!-- SECTION: APPOINTMENTS QUEUE -->
-          <section id="sec-appointments" class="sec-view">
+          <!-- SECTION: APPOINTMENTS (Admin / Doctor / Reception / Billing Ledger) -->
+          <section id="sec-appointments" class="sec-view hidden">
             <div class="panel">
               <div class="panel-head">
                 <div>
-                  <h2 class="panel-title">Appointments Queue</h2>
-                  <div class="panel-sub">Strictly role-scoped (doctors see only their own patients)</div>
+                  <h2 class="panel-title" id="appt-sec-title">Appointments Queue</h2>
+                  <div class="panel-sub" id="appt-sec-sub">Strictly scoped by role</div>
                 </div>
                 <div style="display:flex;gap:8px;flex-wrap:wrap">
-                  <input type="search" id="appt-search" class="inp" style="width:220px;padding:8px 11px" placeholder="Search name or APT no..." />
+                  <input type="search" id="appt-search" class="inp" style="width:220px;padding:8px 11px"
+                    placeholder="Search name or APT no..." />
                   <select id="appt-filter" class="sel" style="width:140px;padding:8px 11px">
                     <option value="">All Statuses</option>
+                    <option value="pending">Pending</option>
                     <option value="confirmed">Confirmed</option>
                     <option value="completed">Completed</option>
                     <option value="cancelled">Cancelled</option>
@@ -268,116 +1014,296 @@
                   <thead>
                     <tr>
                       <th>Appointment No</th>
-                      <th>Patient</th>
+                      <th>Patient &amp; Mobile</th>
                       <th>Department</th>
                       <th>Date &amp; Slot</th>
-                      <th>Status</th>
-                      <th>Actions</th>
+                      <th>Status &amp; Fee</th>
+                      <th>Permitted Actions</th>
                     </tr>
                   </thead>
-                  <tbody id="appt-tbody"><tr><td colspan="6" class="empty">Loading appointments...</td></tr></tbody>
+                  <tbody id="appt-tbody">
+                    <tr>
+                      <td colspan="6" class="empty">Loading appointments...</td>
+                    </tr>
+                  </tbody>
                 </table>
               </div>
             </div>
           </section>
 
-          <!-- SECTION: QR CHECK-IN -->
+          <!-- SECTION: QR CHECK-IN (Receptionist & Admin) -->
           <section id="sec-checkin" class="sec-view hidden">
-            <div class="panel" id="qr-checkin-panel">
+            <div class="panel">
               <div class="panel-head">
                 <div>
                   <h2 class="panel-title">Reception QR Check-In</h2>
-                  <div class="panel-sub">Verify non-sensitive QR token and issue OPD Queue Token (Q-001)</div>
+                  <div class="panel-sub">Verify non-sensitive QR-... token on backend and issue daily Queue Token
+                    (Q-...)</div>
                 </div>
               </div>
               <div class="panel-body">
-                <form id="qr-form" style="display:flex;flex-wrap:wrap;gap:10px;max-width:600px">
-                  <input type="text" id="qr-token-inp" class="inp" style="flex:1;min-width:220px" placeholder="Scan or enter QR-XXXXXXXXXXXX" required />
-                  <button type="submit" class="btn-gold">Check In Patient</button>
+                <form id="qr-form" class="form-bar" style="max-width:600px">
+                  <input type="text" id="qr-token-inp" class="inp" style="flex:1;min-width:220px"
+                    placeholder="Scan or enter QR-XXXXXXXXXXXX" required />
+                  <button type="submit" class="btn-gold">Verify &amp; Check In</button>
                 </form>
-                <div id="qr-result" class="hidden ok-box" style="margin-top:14px"></div>
+                <div id="qr-result" class="hidden ok-box"></div>
               </div>
             </div>
           </section>
 
-          <!-- SECTION: DOCTOR PRESCRIPTIONS -->
+          <!-- SECTION: WRITE PRESCRIPTION (Doctor ONLY) -->
           <section id="sec-prescriptions" class="sec-view hidden">
             <div class="panel">
               <div class="panel-head">
                 <div>
-                  <h2 class="panel-title">Write Doctor Prescription</h2>
-                  <div class="panel-sub">Strictly Doctor &amp; Admin authorized &bull; Links safely to patient appointment</div>
+                  <h2 class="panel-title">Issue Digital Prescription (Rx)</h2>
+                  <div class="panel-sub">Strictly Doctor-authored clinical record linked to your own OPD patient</div>
                 </div>
               </div>
               <div class="panel-body">
                 <form id="rx-form" class="grid-2">
-                  <div class="fld"><label>Appointment ID *</label><input type="number" id="rx-appt-id" class="inp" required placeholder="Numeric Appointment ID" /></div>
-                  <div class="fld"><label>Diagnosis *</label><input type="text" id="rx-diag" class="inp" required placeholder="Clinical diagnosis" /></div>
-                  <div class="fld" style="grid-column:1/-1"><label>Medications &amp; Dosage *</label><textarea id="rx-meds" class="txt" rows="3" required placeholder="e.g. Tab Paracetamol 500mg BD x 3 days"></textarea></div>
-                  <div><button type="submit" class="btn-gold">Save Prescription</button></div>
+                  <div class="fld"><label for="rx-appt-id">Select Patient Appointment *</label><select id="rx-appt-id"
+                      class="sel" required></select></div>
+                  <div class="fld"><label for="rx-diag">Clinical Diagnosis *</label><input type="text" id="rx-diag"
+                      class="inp" maxlength="300" required placeholder="e.g. Acute Viral Fever" /></div>
+                  <div class="fld" style="grid-column:1/-1"><label for="rx-meds">Medicines &amp; Dosage Instructions
+                      *</label><textarea id="rx-meds" class="txt" rows="3" maxlength="500" required
+                      placeholder="1. Tab. Paracetamol 650mg — 1 tab SOS after food x 3 days"></textarea></div>
+                  <div class="fld"><label for="rx-advice">Advice (Optional)</label><input type="text" id="rx-advice"
+                      class="inp" maxlength="300" placeholder="Hydration, rest, review" /></div>
+                  <div class="fld"><label for="rx-followup">Follow-Up Date (Optional)</label><input type="date"
+                      id="rx-followup" class="inp" /></div>
+                  <div><button type="submit" class="btn-gold">Save &amp; Issue Digital Rx</button></div>
                 </form>
                 <div id="rx-msg" class="hidden ok-box" style="margin-top:14px"></div>
               </div>
             </div>
           </section>
 
-          <!-- SECTION: NURSE WARD NOTIFICATIONS -->
+          <!-- SECTION: WARD NURSE ALERTS (Nurse, Doctor, Admin) -->
           <section id="sec-nurse" class="sec-view hidden">
-            <div class="panel" id="portal-notifications-list">
+            <div class="panel">
               <div class="panel-head">
                 <div>
-                  <h2 class="panel-title">Nurse Team Ward Notifications</h2>
-                  <div class="panel-sub">Shared nurse login is strictly scoped to ward alerts &mdash; zero clinical/billing edits</div>
+                  <h2 class="panel-title">Ward Nurse Shift Roster &amp; Alerts</h2>
+                  <div class="panel-sub">Today's active OPD queue &amp; shared ward/vitals notifications (strictly zero
+                    billing/Rx edits)</div>
                 </div>
               </div>
               <div class="panel-body">
-                <form id="nurse-alert-form" style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:16px">
-                  <input type="text" id="nurse-ward" class="inp" style="width:150px" placeholder="Ward (e.g. Ward A)" required />
-                  <input type="text" id="nurse-msg" class="inp" style="flex:1;min-width:220px" placeholder="Ward notification message (minimize PII)" required />
-                  <select id="nurse-prio" class="sel" style="width:130px"><option value="normal">Normal</option><option value="urgent">Urgent</option></select>
+                <form id="nurse-alert-form" class="form-bar">
+                  <input type="text" id="nurse-title" class="inp" style="width:190px" maxlength="100"
+                    placeholder="Title (e.g. Vitals Checked)" required />
+                  <input type="text" id="nurse-appt" class="inp" style="width:145px" maxlength="40"
+                    placeholder="APT No (optional)" />
+                  <select id="nurse-prio" class="sel" style="width:120px">
+                    <option value="normal">Normal</option>
+                    <option value="urgent">Urgent</option>
+                  </select>
+                  <input type="text" id="nurse-msg" class="inp" style="flex:1;min-width:210px" maxlength="300"
+                    placeholder="Ward / shift note..." required />
                   <button type="submit" class="btn-gold">Post Ward Alert</button>
                 </form>
-                <div id="nurse-list" style="display:flex;flex-direction:column;gap:10px"></div>
+                <div class="grid-2">
+                  <div>
+                    <div
+                      style="font-size:11.5px;font-weight:800;text-transform:uppercase;color:#00768A;margin-bottom:8px">
+                      Today's Active OPD Roster</div>
+                    <div id="nurse-roster-list" style="display:flex;flex-direction:column;gap:8px;font-size:12.5px">
+                    </div>
+                  </div>
+                  <div>
+                    <div
+                      style="font-size:11.5px;font-weight:800;text-transform:uppercase;color:#b45309;margin-bottom:8px">
+                      Recent Ward Alerts</div>
+                    <div id="nurse-list" style="display:flex;flex-direction:column;gap:8px;font-size:12.5px"></div>
+                  </div>
+                </div>
               </div>
             </div>
           </section>
 
-          <!-- SECTION: HOSPITAL BILLING -->
+          <!-- SECTION: DOCTOR LEAVE / HOLIDAYS (Doctor & Admin) -->
+          <section id="sec-holidays" class="sec-view hidden">
+            <div class="panel">
+              <div class="panel-head">
+                <div>
+                  <h2 class="panel-title">OPD Leave &amp; Holiday Schedule</h2>
+                  <div class="panel-sub">Blocked dates automatically close public OPD booking slots in SQLite</div>
+                </div>
+              </div>
+              <div class="panel-body">
+                <form id="holiday-form" class="form-bar">
+                  <select id="hol-doc" class="sel hidden" style="width:190px">
+                    <option value="dr_rohan">Dr. Rohan Patil</option>
+                    <option value="dr_rahul">Dr. Rahul Patil</option>
+                    <option value="dr_manjusha">Dr. Manjusha Patil</option>
+                    <option value="dr_snehal">Dr. Snehal Patil</option>
+                  </select>
+                  <input type="date" id="hol-date" class="inp" style="width:170px" required />
+                  <input type="text" id="hol-reason" class="inp" style="flex:1;min-width:200px" maxlength="120"
+                    placeholder="Reason (e.g. Conference / Leave)" required />
+                  <button type="submit" class="btn-gold">Block Date</button>
+                </form>
+                <div id="holidays-list" style="display:flex;flex-direction:column;gap:8px;font-size:13px"></div>
+              </div>
+            </div>
+          </section>
+
+          <!-- SECTION: HOSPITAL BILLING & REFUNDS (Billing, Reception, Admin) -->
           <section id="sec-billing" class="sec-view hidden">
             <div class="panel">
               <div class="panel-head">
                 <div>
-                  <h2 class="panel-title">Hospital Billing &amp; Unified Invoices</h2>
-                  <div class="panel-sub">OPD &amp; IPD hospital invoices and receipts</div>
+                  <h2 class="panel-title">Hospital Billing, Unified Invoices &amp; Refunds</h2>
+                  <div class="panel-sub">OPD &amp; IPD hospital invoices (INV-...) and Billing-authorized refunds (RFD-...)</div>
                 </div>
               </div>
               <div class="panel-body">
-                <form id="bill-inv-form" style="display:flex;flex-wrap:wrap;gap:10px;max-width:640px">
-                  <input type="number" id="bill-appt-id" class="inp" style="width:180px" placeholder="Appointment ID" required />
-                  <button type="submit" class="btn-gold">Generate Hospital Invoice (INV-)</button>
-                </form>
-                <div id="bill-msg" class="hidden ok-box" style="margin-top:14px"></div>
+                <div class="grid-2" style="margin-bottom:18px">
+                  <form id="bill-inv-form"
+                    style="padding:14px;border:1px solid #e2e8f0;border-radius:14px;background:#f8fafc">
+                    <div style="font-size:12.5px;font-weight:800;color:#00768A;margin-bottom:8px">Generate Hospital
+                      Invoice (INV-...)</div>
+                    <div class="fld"><select id="bill-inv-appt" class="sel" required></select></div>
+                    <div>
+                      <button type="submit" class="btn-teal">Create Invoice</button>
+                    </div>
+                  </form>
+                  <form id="bill-rfd-form" class="hidden"
+                    style="padding:14px;border:1px solid #e2e8f0;border-radius:14px;background:#fffbeb">
+                    <div style="font-size:12.5px;font-weight:800;color:#b45309;margin-bottom:8px">Issue Refund (Billing
+                      / Admin Only)</div>
+                    <div class="fld"><select id="bill-rfd-appt" class="sel" required></select></div>
+                    <div style="display:flex;gap:8px">
+                      <input type="text" id="bill-rfd-reason" class="inp" maxlength="200" required
+                        placeholder="Refund reason" />
+                      <button type="submit" class="btn-gold">Issue Refund</button>
+                    </div>
+                  </form>
+                </div>
+                <div id="billing-invoices-list" style="display:flex;flex-direction:column;gap:8px;font-size:13px"></div>
               </div>
             </div>
           </section>
 
-          <!-- SECTION: PERSONAL RECOVERY CONTACT -->
-          <section id="sec-profile" class="sec-view hidden">
+          <!-- SECTION: IPD WARD & BED MANAGEMENT (Admin, Doctor, Nurse, Receptionist, Billing) -->
+          <section id="sec-ipd" class="sec-view hidden">
             <div class="panel">
               <div class="panel-head">
                 <div>
-                  <h2 class="panel-title">My Password Recovery Contact (Gmail &amp; Phone)</h2>
-                  <div class="panel-sub">Private to your own account &mdash; never displayed to other staff members</div>
+                  <h2 class="panel-title">IPD Ward &amp; Bed Management</h2>
+                  <div class="panel-sub">Real-time bed map with atomic admission locks, nurse maintenance toggles &amp;
+                    doctor-authorized discharge billing</div>
                 </div>
               </div>
               <div class="panel-body">
-                <form id="contact-form" class="grid-2" style="max-width:620px">
-                  <div class="fld"><label>Personal Gmail</label><input type="email" id="my-email" class="inp" placeholder="name@gmail.com" required /></div>
-                  <div class="fld"><label>10-Digit Mobile</label><input type="tel" id="my-phone" class="inp" placeholder="9876543210" required /></div>
-                  <div><button type="submit" class="btn-gold">Save Recovery Contact</button></div>
+                <div class="kpi-grid" style="margin-bottom:18px">
+                  <div class="kpi">
+                    <div class="kpi-k">Total Beds</div>
+                    <div class="kpi-v" id="ipd-total">0</div>
+                  </div>
+                  <div class="kpi">
+                    <div class="kpi-k">Available</div>
+                    <div class="kpi-v green" id="ipd-avail">0</div>
+                  </div>
+                  <div class="kpi">
+                    <div class="kpi-k">Occupied</div>
+                    <div class="kpi-v amber" id="ipd-occ">0</div>
+                  </div>
+                  <div class="kpi">
+                    <div class="kpi-k">Maintenance</div>
+                    <div class="kpi-v teal" id="ipd-maint">0</div>
+                  </div>
+                </div>
+
+                <form id="ipd-admit-form" class="hidden form-bar"
+                  style="padding:14px;border:1px solid #e2e8f0;border-radius:14px;background:#f8fafc">
+                  <select id="ipd-bed-id" class="sel" style="width:210px" required></select>
+                  <input type="text" id="ipd-p-name" class="inp" style="width:170px" maxlength="80"
+                    placeholder="Patient full name *" required />
+                  <input type="tel" id="ipd-p-mobile" class="inp" style="width:140px" maxlength="15"
+                    placeholder="10-digit mobile" />
+                  <select id="ipd-doc" class="sel" style="width:185px">
+                    <option value="dr_rohan">Dr. Rohan Patil</option>
+                    <option value="dr_rahul">Dr. Rahul Patil</option>
+                    <option value="dr_manjusha">Dr. Manjusha Patil</option>
+                    <option value="dr_snehal">Dr. Snehal Patil</option>
+                  </select>
+                  <input type="text" id="ipd-diag" class="inp" style="flex:1;min-width:170px" maxlength="200"
+                    placeholder="Admission reason / diagnosis" />
+                  <button type="submit" class="btn-gold">Admit to Bed</button>
                 </form>
-                <div id="contact-msg" class="hidden ok-box" style="margin-top:12px"></div>
+
+                <div style="font-size:12px;font-weight:800;text-transform:uppercase;color:#00768A;margin-bottom:8px">
+                  Live Ward Bed Map</div>
+                <div id="ipd-beds-grid" class="grid-4" style="margin-bottom:20px"></div>
+
+                <div style="font-size:12px;font-weight:800;text-transform:uppercase;color:#475569;margin-bottom:8px">
+                  IPD Admissions &amp; Discharge Ledger</div>
+                <div id="ipd-admissions-list" style="display:flex;flex-direction:column;gap:8px;font-size:13px"></div>
               </div>
+            </div>
+          </section>
+
+          <!-- SECTION: PERSONAL PASSWORD & RECOVERY CONTACT (ALL ROLES) -->
+          <section id="sec-profile" class="sec-view hidden">
+            <div class="grid-2">
+              <form id="change-password-form" class="panel panel-body">
+                <h2 class="panel-title" style="margin-bottom:4px">Change My Login Password</h2>
+                <div class="panel-sub" style="margin-bottom:14px">Update your own personal login password anytime (min 8
+                  characters with letters &amp; digits).</div>
+                <div class="fld"><label for="cp-current">Current Password</label><input id="cp-current" type="password"
+                    required class="inp" /></div>
+                <div class="fld"><label for="cp-new">New Password</label><input id="cp-new" type="password" required
+                    minlength="8" class="inp" /></div>
+                <div class="fld"><label for="cp-confirm">Confirm New Password</label><input id="cp-confirm"
+                    type="password" required minlength="8" class="inp" /></div>
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
+                  <span id="cp-status" style="font-size:12px;font-family:monospace;color:#00768A"></span>
+                  <button type="submit" class="btn-gold">Update Password</button>
+                </div>
+              </form>
+
+              <form id="contact-form" class="panel panel-body">
+                <h2 class="panel-title" style="margin-bottom:4px">My Recovery Gmail &amp; Mobile (Private)</h2>
+                <div class="panel-sub" style="margin-bottom:14px">Used strictly for your own single-use 10-minute OTP
+                  password resets.</div>
+                <div class="fld"><label for="my-email">Personal Gmail / Email</label><input type="email" id="my-email"
+                    class="inp" placeholder="name@gmail.com" /></div>
+                <div class="fld"><label for="my-phone">10-Digit Mobile</label><input type="tel" id="my-phone"
+                    class="inp" placeholder="9876543210" /></div>
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
+                  <span id="contact-msg" style="font-size:12px;font-family:monospace;color:#00768A"></span>
+                  <button type="submit" class="btn-teal">Save Recovery Info</button>
+                </div>
+              </form>
+            </div>
+
+            <div class="panel panel-body" style="margin-top:16px">
+              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px">
+                <div>
+                  <h2 class="panel-title" style="margin-bottom:2px">Two-Factor Authenticator (RFC 6238 TOTP MFA)</h2>
+                  <div class="panel-sub">Protect your clinical login with a 6-digit authenticator app code (Google Authenticator / Authy).</div>
+                </div>
+                <span id="staff-mfa-badge" class="badge b-amber">MFA OFF</span>
+              </div>
+              <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px">
+                <button type="button" id="staff-mfa-setup-btn" class="btn-out">Generate New Authenticator Key</button>
+              </div>
+              <div id="staff-mfa-setup-box" class="hidden" style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;padding:12px;margin-bottom:12px;font-size:12.5px">
+                <div><strong>Manual Setup Secret:</strong> <code id="staff-mfa-secret" style="color:#00768A;font-weight:800"></code></div>
+                <div style="margin-top:4px;word-break:break-all;color:#475569"><strong>URI:</strong> <code id="staff-mfa-uri"></code></div>
+              </div>
+              <form id="staff-mfa-form" class="grid-2" style="max-width:680px;align-items:end">
+                <div class="fld" style="margin:0"><label for="staff-mfa-pass">Current Password</label><input id="staff-mfa-pass" type="password" required class="inp" /></div>
+                <div class="fld" style="margin:0"><label for="staff-mfa-code">6-Digit Authenticator Code</label><input id="staff-mfa-code" type="text" required pattern="[0-9]{6}" maxlength="6" placeholder="123456" class="inp" /></div>
+                <div style="grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;gap:10px">
+                  <span id="staff-mfa-msg" style="font-size:12px;font-family:monospace;color:#00768A"></span>
+                  <button type="submit" id="staff-mfa-toggle-btn" class="btn-gold">Enable TOTP MFA</button>
+                </div>
+              </form>
             </div>
           </section>
         </main>
@@ -388,19 +1314,20 @@
   <!-- Role-Aware Command Palette (Ctrl+K) -->
   <div id="cmd-modal" class="hidden modal-bg">
     <div class="modal-box">
-      <input type="text" id="cmd-input" class="cmd-inp" placeholder="Search permitted actions (Esc to close)..." />
+      <input type="text" id="cmd-input" class="cmd-inp" placeholder="Search your role actions (Esc to close)..." />
       <div id="cmd-list" class="cmd-list"></div>
     </div>
   </div>
 
-  <!-- Destructive Action Confirmation Dialog -->
+  <!-- Confirmation Dialog -->
   <div id="confirm-modal" class="hidden modal-bg">
     <div class="modal-box" style="padding:22px">
       <h3 style="margin:0 0 8px;font-size:17px;font-weight:800;color:#0f172a" id="cm-title">Confirm Action</h3>
       <p style="margin:0 0 18px;font-size:13.5px;color:#475569" id="cm-desc"></p>
       <div style="display:flex;justify-content:flex-end;gap:10px">
         <button type="button" id="cm-cancel" class="btn-out">Cancel</button>
-        <button type="button" id="cm-ok" class="btn-red" style="background:#dc2626;color:#fff;border-color:#dc2626">Confirm</button>
+        <button type="button" id="cm-ok" class="btn-red"
+          style="background:#dc2626;color:#fff;border-color:#dc2626">Confirm</button>
       </div>
     </div>
   </div>
@@ -452,7 +1379,6 @@
       function esc(s) {
         return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
       }
-
       function toast(msg, tone) {
         var box = document.getElementById('toast-container');
         if (!box) return;
@@ -467,7 +1393,6 @@
       var dashWrap = document.getElementById('portal-dashboard');
       var sidebar = document.getElementById('sidebar');
       var backdrop = document.getElementById('sb-backdrop');
-
       function toggleSidebar(forceClose) {
         var open = forceClose ? false : !sidebar.classList.contains('open');
         sidebar.classList.toggle('open', open);
@@ -476,14 +1401,13 @@
       document.getElementById('tb-menu-btn').addEventListener('click', function () { toggleSidebar(false); });
       backdrop.addEventListener('click', function () { toggleSidebar(true); });
 
-      // Toggle Forgot Password
       document.getElementById('toggle-forgot-btn').addEventListener('click', function () {
         var lf = document.getElementById('staff-login-form');
         var ff = document.getElementById('forgot-form');
-        var showingForgot = ff.classList.contains('hidden');
-        lf.classList.toggle('hidden', showingForgot);
-        ff.classList.toggle('hidden', !showingForgot);
-        this.textContent = showingForgot ? 'Back to Sign In' : 'Forgot Password?';
+        var showForgot = ff.classList.contains('hidden');
+        lf.classList.toggle('hidden', showForgot);
+        ff.classList.toggle('hidden', !showForgot);
+        this.textContent = showForgot ? 'Back to Sign In' : 'Forgot Password?';
       });
 
       document.getElementById('forgot-form').addEventListener('submit', function (e) {
@@ -491,20 +1415,21 @@
         var msg = document.getElementById('forgot-msg');
         var err = document.getElementById('forgot-err');
         msg.classList.add('hidden'); err.classList.add('hidden');
-        fetch('/api/auth/forgot-password', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ identifier: document.getElementById('fp-user').value.trim() })
-        }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (res) {
-          if (res.ok) {
-            msg.textContent = res.d.message || 'If the account exists, a reset OTP has been generated.';
-            msg.classList.remove('hidden');
-            document.getElementById('reset-step').classList.remove('hidden');
-          } else {
-            err.textContent = res.d.error || 'Could not initiate reset.';
-            err.classList.remove('hidden');
-          }
-        });
+        var uname = document.getElementById('fp-user').value.trim().toLowerCase();
+        var contact = document.getElementById('fp-contact').value.trim();
+        var payload = contact.indexOf('@') !== -1 ? { username: uname, email: contact.toLowerCase() } : { username: uname, phone: contact.replace(/[\s-]/g, '') };
+        fetch('/api/auth/forgot-password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
+          .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+          .then(function (res) {
+            if (res.ok) {
+              msg.textContent = res.d.message || 'If details match your account, a 6-digit reset OTP has been prepared.';
+              msg.classList.remove('hidden');
+              document.getElementById('reset-step').classList.remove('hidden');
+            } else {
+              err.textContent = res.d.error || 'Could not initiate reset.';
+              err.classList.remove('hidden');
+            }
+          });
       });
 
       document.getElementById('confirm-reset-btn').addEventListener('click', function () {
@@ -512,45 +1437,53 @@
         var err = document.getElementById('forgot-err');
         msg.classList.add('hidden'); err.classList.add('hidden');
         fetch('/api/auth/reset-password', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            identifier: document.getElementById('fp-user').value.trim(),
-            otp: document.getElementById('fp-otp').value.trim(),
+            username: document.getElementById('fp-user').value.trim().toLowerCase(),
+            code: document.getElementById('fp-otp').value.trim(),
             new_password: document.getElementById('fp-newpass').value
           })
         }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (res) {
-          if (res.ok) {
-            msg.textContent = 'Password reset successful! You can now sign in.';
-            msg.classList.remove('hidden');
-          } else {
-            err.textContent = res.d.error || 'Invalid or expired OTP.';
-            err.classList.remove('hidden');
-          }
+          if (res.ok) { msg.textContent = 'Password reset! Sign in now with your new password.'; msg.classList.remove('hidden'); }
+          else { err.textContent = res.d.error || 'Invalid or expired OTP.'; err.classList.remove('hidden'); }
         });
       });
 
-      // Login Submit
       document.getElementById('staff-login-form').addEventListener('submit', function (e) {
         e.preventDefault();
         var err = document.getElementById('login-error');
         err.classList.add('hidden');
+        var payload = {
+          username: document.getElementById('staff-user').value.trim().toLowerCase(),
+          password: document.getElementById('staff-pass').value
+        };
+        var totpVal = (document.getElementById('staff-totp').value || '').trim();
+        if (totpVal) payload.totp_code = totpVal;
         fetch('/api/auth/login', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            username: document.getElementById('staff-user').value.trim(),
-            password: document.getElementById('staff-pass').value
-          })
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
         }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (res) {
           if (!res.ok) {
+            if (res.d && res.d.mfa_required) {
+              document.getElementById('staff-mfa-wrap').classList.remove('hidden');
+              document.getElementById('staff-totp').focus();
+            }
             err.textContent = res.d.error || 'Invalid username or password.';
             err.classList.remove('hidden');
             return;
           }
+          if (res.d.user && res.d.user.role === 'patient') {
+            var tok = res.d.csrf_token || '';
+            fetch('/api/auth/logout', { method: 'POST', headers: { 'X-CSRF-Token': tok } }).catch(function () { });
+            err.textContent = 'Patients can check status at /#appointment-hub.';
+            err.classList.remove('hidden');
+            return;
+          }
+          document.getElementById('staff-totp').value = '';
+          document.getElementById('staff-mfa-wrap').classList.add('hidden');
           enterPortal(res.d.user, res.d.csrf_token || '');
         }).catch(function () {
-          err.textContent = 'Unable to reach server. Please try again.';
+          err.textContent = 'Unable to reach server.';
           err.classList.remove('hidden');
         });
       });
@@ -559,14 +1492,11 @@
         document.querySelectorAll('.sec-view').forEach(function (s) { s.classList.add('hidden'); });
         var el = document.getElementById('sec-' + name);
         if (el) el.classList.remove('hidden');
-        document.querySelectorAll('.sb-btn').forEach(function (b) {
-          b.classList.toggle('active', b.getAttribute('data-sec') === name);
-        });
+        document.querySelectorAll('.sb-btn').forEach(function (b) { b.classList.toggle('active', b.getAttribute('data-sec') === name); });
         var activeBtn = document.querySelector('.sb-btn[data-sec="' + name + '"]');
         if (activeBtn) document.getElementById('page-title').textContent = activeBtn.textContent.trim();
         toggleSidebar(true);
       }
-
       document.querySelectorAll('.sb-btn').forEach(function (b) {
         b.addEventListener('click', function () { showSection(b.getAttribute('data-sec')); });
       });
@@ -580,10 +1510,14 @@
         document.getElementById('portal-role-badge').textContent = role.toUpperCase();
         document.getElementById('sb-role-sub').textContent = (user.full_name || user.username) + ' (' + role + ')';
         document.getElementById('kpi-user').textContent = user.full_name || user.username;
-        document.getElementById('kpi-role').textContent = role.toUpperCase();
+        syncMfaBadge(!!user.totp_enabled);
+        document.getElementById('kpi-scope').textContent = role === 'doctor' ? 'Own Patients Only' : (role === 'billing' ? 'Fees & Refunds' : 'All Departments');
         document.getElementById('admin-center-link').classList.toggle('hidden', role !== 'admin');
 
-        // Strictly show only sidebar modules permitted for this backend-assigned role
+        var hasAppts = ['admin', 'doctor', 'receptionist', 'billing'].indexOf(role) !== -1;
+        document.getElementById('kpi-strip').classList.toggle('hidden', !hasAppts);
+        document.getElementById('appt-sec-title').textContent = role === 'doctor' ? 'My OPD Appointments' : (role === 'billing' ? 'OPD Fee Collection Ledger' : 'Appointments Queue');
+
         var firstAllowed = 'profile';
         document.querySelectorAll('.sb-btn').forEach(function (b) {
           var allowed = (b.getAttribute('data-roles') || '').split(',');
@@ -592,6 +1526,8 @@
           if (ok && firstAllowed === 'profile') firstAllowed = b.getAttribute('data-sec');
         });
         if (role === 'nurse') firstAllowed = 'nurse';
+        else if (role === 'billing') firstAllowed = 'billing';
+
         showSection(firstAllowed);
         loadRoleData();
       }
@@ -607,49 +1543,72 @@
         var tbody = document.getElementById('appt-tbody');
         if (!rows.length) { tbody.innerHTML = '<tr><td colspan="6" class="empty">No appointments found.</td></tr>'; return; }
         var role = currentUser ? currentUser.role : '';
-        tbody.innerHTML = rows.slice(0, 50).map(function (a) {
+        var canModClinical = role === 'admin' || role === 'doctor' || role === 'receptionist';
+        var canCollect = role === 'admin' || role === 'receptionist' || role === 'billing';
+        tbody.innerHTML = rows.slice(0, 60).map(function (a) {
           var s = String(a.status || 'confirmed').toLowerCase();
-          var cls = s === 'cancelled' ? 'b-red' : (s === 'completed' ? 'b-blue' : 'b-green');
+          var cls = s === 'cancelled' ? 'b-red' : (s === 'completed' ? 'b-blue' : (s === 'pending' ? 'b-amber' : 'b-green'));
+          var paySt = a.payment_status || 'PENDING';
           var isVid = a.consultation_type === 'video_call';
-          var vidBadge = isVid ? ' <span class="badge b-amber">VIDEO CALL</span>' : '';
-          var actions = '<a href="/api/receipts/' + esc(a.id) + '/print" target="_blank" rel="noopener noreferrer" class="btn-out">Receipt</a>';
-          if (isVid && (role === 'doctor' || role === 'admin')) {
-            actions += ' <button type="button" class="btn-teal start-video-btn" data-id="' + esc(a.id) + '">Start Video</button>';
-            actions += ' <button type="button" class="btn-out end-video-btn" data-id="' + esc(a.id) + '">End Video</button>';
+          var vidBadge = isVid ? (' <span class="badge ' + (a.video_room_active ? 'b-teal' : 'b-amber') + '">' + (a.video_room_active ? 'VIDEO LIVE' : 'VIDEO CALL') + '</span>') : '';
+          var btns = '<a href="/api/receipts/' + esc(a.id) + '/print" target="_blank" rel="noopener noreferrer" class="btn-out">Receipt</a>';
+          if (canCollect && paySt !== 'PAID' && paySt !== 'REFUNDED' && s !== 'cancelled') {
+            btns += ' <button type="button" class="btn-teal collect-btn" data-id="' + esc(a.id) + '">Collect &#8377;</button>';
           }
-          if (role === 'admin' || role === 'doctor' || role === 'receptionist') {
-            actions += ' <button type="button" class="btn-out sms-btn" data-id="' + esc(a.id) + '">SMS / WA</button>';
-            actions += ' <button type="button" class="btn-red cancel-appt-btn" data-id="' + esc(a.id) + '" data-no="' + esc(a.appointment_number) + '">Cancel</button>';
+          if (isVid && (role === 'doctor' || role === 'admin') && s !== 'cancelled' && s !== 'completed') {
+            btns += ' <button type="button" class="btn-teal start-video-btn" data-id="' + esc(a.id) + '">Start Video</button>';
+            btns += ' <button type="button" class="btn-out end-video-btn" data-id="' + esc(a.id) + '">End Video</button>';
           }
-          return '<tr><td><strong>' + esc(a.appointment_number) + '</strong>' + vidBadge + '</td><td>' + esc((a.first_name || '') + ' ' + (a.last_name || '')) + '</td><td>' + esc(a.department) + '</td><td>' + esc(a.appointment_date) + (a.slot_time ? ' ' + esc(a.slot_time) : '') + '</td><td><span class="badge ' + cls + '">' + esc(s) + '</span></td><td><div style="display:flex;flex-wrap:wrap;gap:5px">' + actions + '</div></td></tr>';
+          if (canModClinical) {
+            btns += ' <button type="button" class="btn-out sms-btn" data-id="' + esc(a.id) + '">SMS / WA</button>';
+            if (role === 'doctor') btns += ' <button type="button" class="btn-gold rx-jump-btn" data-id="' + esc(a.id) + '">Rx</button>';
+            if (s !== 'cancelled' && s !== 'completed') {
+              btns += ' <button type="button" class="btn-red cancel-appt-btn" data-id="' + esc(a.id) + '" data-no="' + esc(a.appointment_number) + '">Cancel</button>';
+            }
+          }
+          return '<tr><td><strong>' + esc(a.appointment_number) + '</strong>' + vidBadge + '</td><td>' + esc((a.first_name || '') + ' ' + (a.last_name || '')) + '<div style="font-size:11px;color:#64748b">+91 ' + esc(a.mobile) + '</div></td><td>' + esc(a.department) + '</td><td>' + esc(a.appointment_date) + (a.slot_time ? ' ' + esc(a.slot_time) : '') + '</td><td><span class="badge ' + cls + '">' + esc(s) + '</span> <span style="font-size:11px;font-family:monospace">' + esc(paySt) + ' &#8377;' + esc(a.amount_inr || 0) + '</span></td><td><div style="display:flex;flex-wrap:wrap;gap:5px">' + btns + '</div></td></tr>';
         }).join('');
 
         tbody.querySelectorAll('.start-video-btn').forEach(function (btn) {
           btn.addEventListener('click', function () {
             var id = btn.getAttribute('data-id');
             fetch('/api/doctor/video/' + encodeURIComponent(id) + '/start', {
-              method: 'POST',
-              headers: { 'X-CSRF-Token': csrfToken }
+              method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken }, body: '{}'
             }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (res) {
               if (res.ok && res.d.video && res.d.video.video_join_url) {
                 window.open(res.d.video.video_join_url, '_blank', 'noopener,noreferrer');
                 toast('Video consultation room started!');
                 loadRoleData();
               } else {
-                askConfirm('Cannot Start Video Call', (res.d && res.d.error) || 'Online payment must be PAID before starting.', function () {});
+                toast((res.d && res.d.error) || 'Online payment must be PAID before starting.', 'red');
               }
             });
           });
         });
+
         tbody.querySelectorAll('.end-video-btn').forEach(function (btn) {
           btn.addEventListener('click', function () {
             var id = btn.getAttribute('data-id');
             fetch('/api/doctor/video/' + encodeURIComponent(id) + '/end', {
-              method: 'POST',
-              headers: { 'X-CSRF-Token': csrfToken }
-            }).then(function () { toast('Video consultation room ended & link revoked.'); loadRoleData(); });
+              method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken }, body: '{}'
+            }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (res) {
+              if (res.ok) { toast('Video consultation room ended & link revoked.'); loadRoleData(); }
+              else toast((res.d && res.d.error) || 'Could not end video room', 'red');
+            });
           });
         });
+
+        tbody.querySelectorAll('.collect-btn').forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            fetch('/api/staff/payments/' + encodeURIComponent(btn.getAttribute('data-id')) + '/collect', {
+              method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken }, body: '{}'
+            }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (res) {
+              if (res.ok) { toast('Payment collected! Receipt: ' + (res.d.payment && res.d.payment.receipt_number)); loadRoleData(); }
+              else toast(res.d.error || 'Collection failed', 'red');
+            });
+          });
+        });
+
         tbody.querySelectorAll('.sms-btn').forEach(function (btn) {
           btn.addEventListener('click', function () {
             var id = Number(btn.getAttribute('data-id'));
@@ -663,26 +1622,29 @@
             document.getElementById('notify-modal').classList.remove('hidden');
           });
         });
+
+        tbody.querySelectorAll('.rx-jump-btn').forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            showSection('prescriptions');
+            document.getElementById('rx-appt-id').value = btn.getAttribute('data-id');
+          });
+        });
+
         tbody.querySelectorAll('.cancel-appt-btn').forEach(function (btn) {
           btn.addEventListener('click', function () {
             var id = btn.getAttribute('data-id');
             var no = btn.getAttribute('data-no');
-            askConfirm('Cancel Appointment ' + no + '?', 'This will cancel the appointment and release the time slot for other patients.', function () {
+            askConfirm('Cancel Appointment ' + no + '?', 'This cancels the appointment and immediately releases the OPD time slot.', function () {
               fetch('/api/staff/appointments/' + encodeURIComponent(id), {
-                method: 'PATCH',
-                headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
-                body: JSON.stringify({ status: 'cancelled' })
-              }).then(loadRoleData);
+                method: 'PATCH', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken }, body: JSON.stringify({ status: 'cancelled' })
+              }).then(function () { toast('Cancelled ' + no); loadRoleData(); });
             });
           });
         });
       }
 
       var searchTimer = null;
-      document.getElementById('appt-search').addEventListener('input', function () {
-        clearTimeout(searchTimer);
-        searchTimer = setTimeout(renderAppts, 150);
-      });
+      document.getElementById('appt-search').addEventListener('input', function () { clearTimeout(searchTimer); searchTimer = setTimeout(renderAppts, 150); });
       document.getElementById('appt-filter').addEventListener('change', renderAppts);
 
       function askConfirm(title, desc, onOk) {
@@ -708,13 +1670,12 @@
         if (!notifyApptId) return;
         var ch = document.getElementById('notify-channel').value || 'sms';
         fetch('/api/staff/appointments/' + encodeURIComponent(notifyApptId) + '/notify', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+          method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
           body: JSON.stringify({ message: document.getElementById('notify-input').value.trim(), channel: ch })
         }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (res) {
           document.getElementById('notify-modal').classList.add('hidden');
           if (res.ok) toast('Patient notification dispatched (' + ch.toUpperCase() + ')!');
-          else toast((res.d && res.d.error) || 'Notification failed', 'red');
+          else toast(res.d.error || 'Notification failed', 'red');
         });
       });
 
@@ -724,40 +1685,151 @@
 
         if (['admin', 'doctor', 'receptionist', 'billing'].indexOf(role) !== -1) {
           fetch('/api/staff/appointments/summary').then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
-            if (d && d.summary) {
-              document.getElementById('kpi-daily').textContent = d.summary.daily_count || 0;
-              document.getElementById('kpi-monthly').textContent = d.summary.monthly_count || 0;
+            if (d) {
+              document.getElementById('kpi-daily').textContent = d.daily_count || 0;
+              document.getElementById('kpi-monthly').textContent = d.monthly_count || 0;
             }
-          }).catch(function () {});
+          }).catch(function () { });
 
           fetch('/api/staff/appointments').then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
-            if (d) { allAppts = d.appointments || []; renderAppts(); }
-          }).catch(function () {});
+            if (!d) return;
+            allAppts = d.appointments || [];
+            renderAppts();
+            var opts = allAppts.length
+              ? allAppts.map(function (a) { return '<option value="' + esc(a.id) + '">' + esc(a.appointment_number) + ' — ' + esc((a.first_name || '') + ' ' + (a.last_name || '')) + ' (' + esc(a.payment_status || 'PENDING') + ')</option>'; }).join('')
+              : '<option value="">No appointments available</option>';
+            document.getElementById('rx-appt-id').innerHTML = opts;
+            document.getElementById('bill-inv-appt').innerHTML = opts;
+            var paid = allAppts.filter(function (a) { return a.payment_status === 'PAID'; });
+            document.getElementById('bill-rfd-appt').innerHTML = paid.length
+              ? paid.map(function (a) { return '<option value="' + esc(a.id) + '">' + esc(a.appointment_number) + ' — &#8377;' + esc(a.amount_inr || 0) + '</option>'; }).join('')
+              : '<option value="">No PAID payments eligible</option>';
+          }).catch(function () { });
         }
 
-        if (['admin', 'doctor', 'receptionist', 'nurse'].indexOf(role) !== -1) {
+        if (['billing', 'receptionist', 'admin'].indexOf(role) !== -1) {
+          document.getElementById('bill-rfd-form').classList.toggle('hidden', !(role === 'billing' || role === 'admin'));
+          fetch('/api/billing/invoices').then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+            var invs = (d && d.invoices) || [];
+            document.getElementById('billing-invoices-list').innerHTML = invs.length
+              ? invs.slice(0, 15).map(function (i) {
+                return '<div class="row-card"><strong>' + esc(i.invoice_number) + ' \u00b7 ' + esc(i.appointment_number) + '</strong><span>Consult &#8377;' + esc(i.consultation_inr || 0) + ' \u00b7 Total <strong style="color:#047857">&#8377;' + esc(i.total_inr || 0) + '</strong></span></div>';
+              }).join('')
+              : '<div class="empty">No hospital invoices generated yet.</div>';
+          }).catch(function () { });
+        }
+
+        if (['admin', 'doctor', 'nurse'].indexOf(role) !== -1) {
           fetch('/api/nurse/notifications').then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+            var roster = (d && d.today_roster) || [];
             var items = (d && d.notifications) || [];
+            document.getElementById('nurse-roster-list').innerHTML = roster.length ? roster.map(function (r) {
+              return '<div class="row-card"><span><strong>' + esc(r.appointment_number) + '</strong> ' + esc(r.slot_time || '') + ' \u00b7 ' + esc((r.first_name || '') + ' ' + (r.last_name || '')) + '</span><span class="badge b-green">' + esc(r.status) + (r.queue_token ? ' \u00b7 ' + esc(r.queue_token) : '') + '</span></div>';
+            }).join('') : '<div class="empty">No active OPD queue today.</div>';
             document.getElementById('nurse-list').innerHTML = items.length ? items.map(function (n) {
               var cls = n.priority === 'urgent' ? 'b-red' : 'b-blue';
-              return '<div style="padding:12px 14px;border-radius:12px;border:1px solid #e2e8f0;background:#f8fafc;display:flex;justify-content:space-between;gap:10px"><div><strong>' + esc(n.ward_name) + ':</strong> ' + esc(n.message) + '</div><span class="badge ' + cls + '">' + esc(n.priority) + '</span></div>';
-            }).join('') : '<div class="empty">No ward notifications yet.</div>';
-          }).catch(function () {});
+              return '<div class="row-card"><div><strong>' + esc(n.title) + ':</strong> ' + esc(n.message) + '<div style="font-size:11px;color:#64748b">By ' + esc(n.created_by) + (n.appointment_number ? ' \u00b7 ' + esc(n.appointment_number) : '') + '</div></div><span class="badge ' + cls + '">' + esc(n.priority) + '</span></div>';
+            }).join('') : '<div class="empty">No ward alerts posted yet.</div>';
+          }).catch(function () { });
+        }
+
+        if (['admin', 'doctor'].indexOf(role) !== -1) {
+          document.getElementById('hol-doc').classList.toggle('hidden', role !== 'admin');
+          fetch('/api/staff/holidays').then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+            var hols = (d && d.holidays) || [];
+            document.getElementById('holidays-list').innerHTML = hols.length ? hols.map(function (h) {
+              return '<div class="row-card"><span><strong>' + esc(h.doctor_name || h.doctor_username) + '</strong> \u00b7 ' + esc(h.reason) + '</span><span style="font-family:monospace;color:#b45309">' + esc(h.holiday_date) + '</span></div>';
+            }).join('') : '<div class="empty">No upcoming holidays scheduled.</div>';
+          }).catch(function () { });
+        }
+
+        if (['admin', 'doctor', 'nurse', 'receptionist', 'billing'].indexOf(role) !== -1) {
+          var canAdmit = ['admin', 'doctor', 'nurse', 'receptionist'].indexOf(role) !== -1;
+          var canMaint = ['admin', 'nurse'].indexOf(role) !== -1;
+          var canDischarge = ['admin', 'doctor'].indexOf(role) !== -1;
+          document.getElementById('ipd-admit-form').classList.toggle('hidden', !canAdmit);
+          document.getElementById('ipd-doc').classList.toggle('hidden', role === 'doctor');
+
+          fetch('/api/ipd/beds').then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+            if (!d) return;
+            var s = d.summary || {};
+            document.getElementById('ipd-total').textContent = s.total || 0;
+            document.getElementById('ipd-avail').textContent = s.available || 0;
+            document.getElementById('ipd-occ').textContent = s.occupied || 0;
+            document.getElementById('ipd-maint').textContent = s.maintenance || 0;
+            var beds = d.beds || [];
+            var availOpts = beds.filter(function (b) { return b.status === 'AVAILABLE'; }).map(function (b) {
+              return '<option value="' + esc(b.id) + '">' + esc(b.bed_code) + ' — ' + esc(b.ward_name) + ' (&#8377;' + esc(b.daily_rate_inr) + '/day)</option>';
+            }).join('');
+            document.getElementById('ipd-bed-id').innerHTML = availOpts || '<option value="">No available beds</option>';
+            document.getElementById('ipd-beds-grid').innerHTML = beds.length ? beds.map(function (b) {
+              var st = String(b.status || 'AVAILABLE');
+              var bCls = st === 'AVAILABLE' ? 'b-green' : (st === 'OCCUPIED' ? 'b-amber' : 'b-red');
+              var occHtml = st === 'OCCUPIED'
+                ? '<div style="font-size:12px;color:#0f172a"><strong>' + esc(b.patient_name || 'Occupied') + '</strong></div><div style="font-size:11px;color:#64748b">' + esc(b.doctor_name || '') + (b.admission_number ? ' \u00b7 ' + esc(b.admission_number) : '') + '</div>'
+                : '<div style="font-size:12px;color:#64748b">&#8377;' + esc(b.daily_rate_inr) + ' / day</div>';
+              var maintBtn = (canMaint && st !== 'OCCUPIED')
+                ? '<button type="button" class="btn-out ipd-maint-btn" data-id="' + esc(b.id) + '" data-next="' + (st === 'AVAILABLE' ? 'MAINTENANCE' : 'AVAILABLE') + '">' + (st === 'AVAILABLE' ? 'Set Maintenance' : 'Mark Available') + '</button>'
+                : '';
+              return '<div class="med-card' + (st === 'OCCUPIED' ? ' low' : '') + '"><div style="display:flex;justify-content:space-between;align-items:center"><strong>' + esc(b.bed_code) + '</strong><span class="badge ' + bCls + '">' + esc(st) + '</span></div><div style="font-size:11.5px;color:#475569">' + esc(b.ward_name) + '</div>' + occHtml + maintBtn + '</div>';
+            }).join('') : '<div class="empty">No IPD beds configured.</div>';
+
+            document.querySelectorAll('.ipd-maint-btn').forEach(function (btn) {
+              btn.addEventListener('click', function () {
+                fetch('/api/ipd/beds/' + encodeURIComponent(btn.getAttribute('data-id')), {
+                  method: 'PATCH', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+                  body: JSON.stringify({ status: btn.getAttribute('data-next') })
+                }).then(function (r) { return r.json().then(function (x) { return { ok: r.ok, d: x }; }); }).then(function (res) {
+                  if (res.ok) { toast('Bed status updated!'); loadRoleData(); } else toast(res.d.error || 'Update failed', 'red');
+                });
+              });
+            });
+          }).catch(function () { });
+
+          fetch('/api/ipd/admissions').then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+            var adms = (d && d.admissions) || [];
+            document.getElementById('ipd-admissions-list').innerHTML = adms.length ? adms.slice(0, 25).map(function (a) {
+              var st = String(a.status || 'ADMITTED');
+              var bCls = st === 'ADMITTED' ? 'b-amber' : 'b-green';
+              var dBtn = (canDischarge && st === 'ADMITTED')
+                ? '<button type="button" class="btn-teal ipd-disch-btn" data-id="' + esc(a.id) + '" data-no="' + esc(a.admission_number) + '" data-bed="' + esc(a.bed_code) + '">Discharge &amp; Bill</button>'
+                : '';
+              return '<div class="row-card"><div><strong>' + esc(a.admission_number) + '</strong> \u00b7 Bed <strong>' + esc(a.bed_code) + '</strong> (' + esc(a.ward_name) + ') \u00b7 ' + esc(a.patient_name) + '<div style="font-size:11.5px;color:#64748b">' + esc(a.doctor_name || a.doctor_username) + (a.diagnosis ? ' \u00b7 ' + esc(a.diagnosis) : '') + ' \u00b7 &#8377;' + esc(a.bed_charges_inr || a.daily_rate_inr) + ' (' + esc(a.total_days || 1) + 'd)</div></div><div style="display:flex;align-items:center;gap:8px"><span class="badge ' + bCls + '">' + esc(st) + '</span>' + dBtn + '</div></div>';
+            }).join('') : '<div class="empty">No IPD admissions recorded yet.</div>';
+
+            document.querySelectorAll('.ipd-disch-btn').forEach(function (btn) {
+              btn.addEventListener('click', function () {
+                var id = btn.getAttribute('data-id');
+                var no = btn.getAttribute('data-no');
+                var bed = btn.getAttribute('data-bed');
+                askConfirm('Discharge ' + no + ' (Bed ' + bed + ')?', 'This calculates daily IPD bed charges and releases the bed back to AVAILABLE.', function () {
+                  fetch('/api/ipd/admissions/' + encodeURIComponent(id) + '/discharge', {
+                    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+                    body: JSON.stringify({ discharge_notes: 'Discharged stably from ward' })
+                  }).then(function (r) { return r.json().then(function (x) { return { ok: r.ok, d: x }; }); }).then(function (res) {
+                    if (res.ok && res.d.admission) {
+                      toast('Discharged ' + no + ' \u00b7 Bed Bill \u20B9' + res.d.admission.bed_charges_inr);
+                      loadRoleData();
+                    } else toast(res.d.error || 'Discharge failed', 'red');
+                  });
+                });
+              });
+            });
+          }).catch(function () { });
         }
       }
 
-      // Forms inside Portal
       document.getElementById('qr-form').addEventListener('submit', function (e) {
         e.preventDefault();
         var box = document.getElementById('qr-result');
         box.classList.add('hidden');
         fetch('/api/staff/checkin/scan', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
-          body: JSON.stringify({ qr_token: document.getElementById('qr-token-inp').value.trim() })
+          method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+          body: JSON.stringify({ qr_token: document.getElementById('qr-token-inp').value.trim().toUpperCase() })
         }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (res) {
           box.className = res.ok ? 'ok-box' : 'err-box';
-          box.textContent = res.ok ? ('Checked in! Queue Token: ' + (res.d.queue_token || '')) : (res.d.error || 'Invalid QR token.');
+          var ck = res.d.checkin || {};
+          box.textContent = res.ok ? ('Checked In! Appt: ' + (ck.appointment_number || '') + ' \u00b7 Queue Token: ' + (ck.queue_token || '')) : (res.d.error || 'Invalid QR token.');
           box.classList.remove('hidden');
         });
       });
@@ -766,16 +1838,22 @@
         e.preventDefault();
         var box = document.getElementById('rx-msg');
         fetch('/api/doctor/prescriptions', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+          method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
           body: JSON.stringify({
             appointment_id: Number(document.getElementById('rx-appt-id').value),
             diagnosis: document.getElementById('rx-diag').value.trim(),
-            medications: document.getElementById('rx-meds').value.trim()
+            medicines_text: document.getElementById('rx-meds').value.trim(),
+            advice: document.getElementById('rx-advice').value.trim(),
+            follow_up_date: document.getElementById('rx-followup').value
           })
         }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (res) {
           box.className = res.ok ? 'ok-box' : 'err-box';
-          box.textContent = res.ok ? 'Prescription saved securely.' : (res.d.error || 'Failed to save prescription.');
+          if (res.ok && res.d.prescription) {
+            box.innerHTML = 'Prescription #' + esc(res.d.prescription.id) + ' issued! <a href="/api/prescriptions/' + esc(res.d.prescription.id) + '/print" target="_blank" rel="noopener noreferrer" style="text-decoration:underline;margin-left:8px">Print Official Rx Letterhead</a>';
+            document.getElementById('rx-form').reset();
+          } else {
+            box.textContent = res.d.error || 'Failed to save prescription.';
+          }
           box.classList.remove('hidden');
         });
       });
@@ -783,44 +1861,145 @@
       document.getElementById('nurse-alert-form').addEventListener('submit', function (e) {
         e.preventDefault();
         fetch('/api/nurse/notifications', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+          method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
           body: JSON.stringify({
-            ward_name: document.getElementById('nurse-ward').value.trim(),
-            message: document.getElementById('nurse-msg').value.trim(),
-            priority: document.getElementById('nurse-prio').value
+            title: document.getElementById('nurse-title').value.trim(),
+            appointment_number: document.getElementById('nurse-appt').value.trim().toUpperCase(),
+            priority: document.getElementById('nurse-prio').value,
+            message: document.getElementById('nurse-msg').value.trim()
           })
-        }).then(function () { document.getElementById('nurse-alert-form').reset(); loadRoleData(); });
+        }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (res) {
+          if (res.ok) { document.getElementById('nurse-alert-form').reset(); toast('Ward notification posted!'); loadRoleData(); }
+          else toast(res.d.error || 'Failed to post alert', 'red');
+        });
+      });
+
+      document.getElementById('holiday-form').addEventListener('submit', function (e) {
+        e.preventDefault();
+        var docUser = currentUser.role === 'admin' ? document.getElementById('hol-doc').value : currentUser.username;
+        fetch('/api/staff/holidays', {
+          method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+          body: JSON.stringify({ doctor_username: docUser, holiday_date: document.getElementById('hol-date').value, reason: document.getElementById('hol-reason').value.trim() })
+        }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (res) {
+          if (res.ok) { document.getElementById('hol-reason').value = ''; toast('Holiday blocked!'); loadRoleData(); }
+          else toast(res.d.error || 'Failed', 'red');
+        });
       });
 
       document.getElementById('bill-inv-form').addEventListener('submit', function (e) {
         e.preventDefault();
-        var box = document.getElementById('bill-msg');
         fetch('/api/billing/invoices', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
-          body: JSON.stringify({ appointment_id: Number(document.getElementById('bill-appt-id').value) })
+          method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+          body: JSON.stringify({ appointment_id: Number(document.getElementById('bill-inv-appt').value) })
         }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (res) {
-          box.className = res.ok ? 'ok-box' : 'err-box';
-          box.textContent = res.ok ? ('Invoice generated: ' + ((res.d.invoice && res.d.invoice.invoice_number) || 'OK')) : (res.d.error || 'Could not generate invoice.');
-          box.classList.remove('hidden');
+          if (res.ok && res.d.invoice) { toast('Invoice ' + res.d.invoice.invoice_number + ' created!'); loadRoleData(); }
+          else toast(res.d.error || 'Invoice failed', 'red');
+        });
+      });
+
+      document.getElementById('bill-rfd-form').addEventListener('submit', function (e) {
+        e.preventDefault();
+        fetch('/api/billing/refunds', {
+          method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+          body: JSON.stringify({ appointment_id: Number(document.getElementById('bill-rfd-appt').value), reason: document.getElementById('bill-rfd-reason').value.trim() })
+        }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (res) {
+          if (res.ok && res.d.refund) { document.getElementById('bill-rfd-reason').value = ''; toast('Refund ' + res.d.refund.refund_code + ' processed!'); loadRoleData(); }
+          else toast(res.d.error || 'Refund failed', 'red');
+        });
+      });
+
+      document.getElementById('ipd-admit-form').addEventListener('submit', function (e) {
+        e.preventDefault();
+        var docVal = currentUser && currentUser.role === 'doctor' ? currentUser.username : document.getElementById('ipd-doc').value;
+        fetch('/api/ipd/admissions', {
+          method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+          body: JSON.stringify({
+            bed_id: Number(document.getElementById('ipd-bed-id').value),
+            patient_name: document.getElementById('ipd-p-name').value.trim(),
+            patient_mobile: document.getElementById('ipd-p-mobile').value.trim(),
+            doctor_username: docVal,
+            diagnosis: document.getElementById('ipd-diag').value.trim()
+          })
+        }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (res) {
+          if (res.ok && res.d.admission) {
+            document.getElementById('ipd-admit-form').reset();
+            toast('Admitted ' + res.d.admission.admission_number + ' to ' + res.d.admission.bed_code + '!');
+            loadRoleData();
+          } else toast(res.d.error || 'Admission failed', 'red');
+        });
+      });
+
+      document.getElementById('change-password-form').addEventListener('submit', function (e) {
+        e.preventDefault();
+        var st = document.getElementById('cp-status');
+        var cur = document.getElementById('cp-current').value;
+        var nw = document.getElementById('cp-new').value;
+        var cnf = document.getElementById('cp-confirm').value;
+        if (nw !== cnf) { st.textContent = 'Passwords do not match'; toast('New passwords do not match.', 'red'); return; }
+        fetch('/api/auth/change-password', {
+          method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+          body: JSON.stringify({ current_password: cur, new_password: nw })
+        }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (res) {
+          st.textContent = res.ok ? 'Password changed cleanly!' : (res.d.error || 'Failed');
+          if (res.ok) { if (res.d && res.d.csrf_token) csrfToken = res.d.csrf_token; document.getElementById('change-password-form').reset(); toast('Your login password was updated!'); }
+          else toast(res.d.error || 'Password change failed', 'red');
+        });
+      });
+
+      function syncMfaBadge(enabled) {
+        var b = document.getElementById('staff-mfa-badge');
+        var btn = document.getElementById('staff-mfa-toggle-btn');
+        var setupBtn = document.getElementById('staff-mfa-setup-btn');
+        if (b) { b.textContent = enabled ? 'MFA ENABLED' : 'MFA OFF'; b.className = 'badge ' + (enabled ? 'b-green' : 'b-amber'); }
+        if (btn) btn.textContent = enabled ? 'Disable TOTP MFA' : 'Enable TOTP MFA';
+        if (setupBtn) setupBtn.disabled = !!enabled;
+        if (currentUser) currentUser.totp_enabled = !!enabled;
+      }
+
+      document.getElementById('staff-mfa-setup-btn').addEventListener('click', function () {
+        var st = document.getElementById('staff-mfa-msg');
+        st.textContent = '';
+        fetch('/api/auth/mfa/setup', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken }, body: '{}' })
+          .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+          .then(function (res) {
+            if (!res.ok) { st.textContent = res.d.error || 'Setup failed'; toast(res.d.error || 'Setup failed', 'red'); return; }
+            document.getElementById('staff-mfa-secret').textContent = res.d.secret || '';
+            document.getElementById('staff-mfa-uri').textContent = res.d.otpauth_uri || '';
+            document.getElementById('staff-mfa-setup-box').classList.remove('hidden');
+            toast('Add key to authenticator app and confirm with 6-digit code.');
+          });
+      });
+
+      document.getElementById('staff-mfa-form').addEventListener('submit', function (e) {
+        e.preventDefault();
+        var st = document.getElementById('staff-mfa-msg');
+        var enabled = !!(currentUser && currentUser.totp_enabled);
+        var url = enabled ? '/api/auth/mfa/disable' : '/api/auth/mfa/enable';
+        fetch(url, {
+          method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+          body: JSON.stringify({ password: document.getElementById('staff-mfa-pass').value, totp_code: document.getElementById('staff-mfa-code').value.trim() })
+        }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (res) {
+          st.textContent = res.ok ? (res.d.message || 'Updated') : (res.d.error || 'Failed');
+          if (res.ok) {
+            if (res.d.csrf_token) csrfToken = res.d.csrf_token;
+            document.getElementById('staff-mfa-form').reset();
+            document.getElementById('staff-mfa-setup-box').classList.add('hidden');
+            syncMfaBadge(!!res.d.totp_enabled);
+            toast(res.d.message || 'MFA updated!');
+          } else toast(res.d.error || 'MFA update failed', 'red');
         });
       });
 
       document.getElementById('contact-form').addEventListener('submit', function (e) {
         e.preventDefault();
-        var box = document.getElementById('contact-msg');
+        var st = document.getElementById('contact-msg');
         fetch('/api/auth/contact-info', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
-          body: JSON.stringify({
-            email: document.getElementById('my-email').value.trim(),
-            phone: document.getElementById('my-phone').value.trim()
-          })
+          method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+          body: JSON.stringify({ email: document.getElementById('my-email').value.trim().toLowerCase(), phone: document.getElementById('my-phone').value.replace(/[\s-]/g, '') })
         }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (res) {
-          box.className = res.ok ? 'ok-box' : 'err-box';
-          box.textContent = res.ok ? 'Recovery Gmail & mobile saved privately.' : (res.d.error || 'Could not save contact.');
-          box.classList.remove('hidden');
+          st.textContent = res.ok ? 'Saved to account' : (res.d.error || 'Save failed');
+          if (res.ok) toast('Recovery Gmail & mobile saved!');
+          else toast(res.d.error || 'Save failed', 'red');
         });
       });
 
@@ -830,20 +2009,14 @@
       var cmdList = document.getElementById('cmd-list');
       function openCmd() {
         if (!currentUser) return;
-        cmdModal.classList.remove('hidden');
-        cmdInput.value = '';
-        renderCmds('');
-        cmdInput.focus();
+        cmdModal.classList.remove('hidden'); cmdInput.value = ''; renderCmds(''); cmdInput.focus();
       }
       function renderCmds(q) {
         var term = (q || '').trim().toLowerCase();
         var visibleBtns = Array.from(document.querySelectorAll('.sb-btn:not(.hidden)'));
-        var items = visibleBtns.map(function (b) {
-          return { label: b.textContent.trim(), run: function () { showSection(b.getAttribute('data-sec')); } };
-        });
-        if (currentUser && currentUser.role === 'admin') {
-          items.push({ label: 'Open Admin Command Center (/admin)', run: function () { location.href = '/admin'; } });
-        }
+        var items = visibleBtns.map(function (b) { return { label: b.textContent.trim(), run: function () { showSection(b.getAttribute('data-sec')); } }; });
+        if (currentUser && currentUser.role === 'admin') items.push({ label: 'Open Admin Command Center (/admin)', run: function () { location.href = '/admin'; } });
+        items.push({ label: 'Sign Out Securely', run: function () { document.getElementById('staff-logout-btn').click(); } });
         items = items.filter(function (i) { return !term || i.label.toLowerCase().indexOf(term) !== -1; });
         cmdList.innerHTML = '';
         items.forEach(function (it) {
@@ -864,16 +2037,39 @@
       document.getElementById('refresh-btn').addEventListener('click', loadRoleData);
       document.getElementById('staff-logout-btn').addEventListener('click', function () {
         fetch('/api/auth/logout', { method: 'POST', headers: { 'X-CSRF-Token': csrfToken } })
-          .finally(function () { currentUser = null; dashWrap.classList.add('hidden'); loginCard.classList.remove('hidden'); });
+          .finally(function () {
+            currentUser = null; csrfToken = ''; allAppts = [];
+            document.getElementById('staff-mfa-setup-box').classList.add('hidden');
+            document.getElementById('staff-mfa-wrap').classList.add('hidden');
+            document.getElementById('staff-totp').value = '';
+            document.getElementById('staff-mfa-msg').textContent = '';
+            dashWrap.classList.add('hidden'); loginCard.classList.remove('hidden');
+          });
       });
 
-      // Check existing session on load
-      fetch('/api/auth/me').then(function (r) { return r.ok ? r.json() : null; }).then(function (me) {
-        if (me && me.user && me.user.role !== 'patient') {
-          enterPortal(me.user, me.csrf_token || '');
+      fetch('/api/health').then(function (r) { return r.ok ? r.json() : null; }).then(function (h) {
+        if (h && typeof h.server_time_ist === 'string') {
+          var todayIst = h.server_time_ist.slice(0, 10);
+          var hd = document.getElementById('hol-date');
+          var rxF = document.getElementById('rx-followup');
+          if (hd) { hd.min = todayIst; if (!hd.value) hd.value = todayIst; }
+          if (rxF) rxF.min = todayIst;
         }
-      }).catch(function () {});
+      }).catch(function () { });
+
+      fetch('/api/auth/me').then(function (r) { return r.ok ? r.json() : null; }).then(function (me) {
+        if (me && me.username) {
+          if (me.role === 'patient') {
+            var err = document.getElementById('login-error');
+            err.textContent = 'Signed in as Patient. Open /#appointment-hub or sign in below with staff credentials.';
+            err.classList.remove('hidden');
+          } else {
+            enterPortal({ username: me.username, full_name: me.full_name, role: me.role, totp_enabled: !!me.totp_enabled }, me.csrf_token || '');
+          }
+        }
+      }).catch(function () { });
     })();
   </script>
 </body>
+
 </html>

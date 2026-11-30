@@ -40,7 +40,7 @@ from typing import Any, Deque, Dict, Optional, Tuple
 from urllib import error as urllib_error, request as urllib_request
 from urllib.parse import parse_qs, quote, urlparse
 
-from backup_db import run_backup
+from backup_db import list_backups_status, run_backup, verify_backup_file
 from db import HospitalDB, SlotConflictError, SlotUnavailableError, verify_password
 from migrations import ist_now_iso, ist_today
 from preflight import run_preflight
@@ -2561,6 +2561,54 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 return
             self.db.log_audit(session["username"], f"ADMIN_BACKUP_CREATED:{res['sha256'][:12]}", self._client_ip(), 201)
             self._send_json(201, {"message": "Verified WAL backup created", "backup": res})
+            return
+
+        if path == "/api/admin/backups/verify":
+            session = self._require_session(("admin",), check_csrf=True, forbidden_msg="Admin privileges required")
+            if not session:
+                return
+            raw_cl = self.headers.get("Content-Length", "0").strip()
+            if raw_cl and raw_cl != "0":
+                body, err = self._read_json_body()
+                if err or body is None:
+                    self._send_body_error(err)
+                    return
+            else:
+                body = {}
+            bk_info = list_backups_status()
+            req_name = str(body.get("filename", "") or "").strip()
+            if req_name:
+                if not re.fullmatch(r"hospital_\d{8}_\d{6}\.db", req_name):
+                    self.db.log_audit(session["username"], "ADMIN_BACKUP_VERIFY_INVALID", self._client_ip(), 400)
+                    self._send_json(400, {"error": "Invalid backup filename format."})
+                    return
+                target_name = req_name
+            else:
+                target_name = bk_info.get("latest_file") or ""
+            if not target_name:
+                self._send_json(404, {"error": "No SQLite backup file found yet."})
+                return
+            bk_dir_real = os.path.realpath(bk_info["backup_dir"])
+            target_path = os.path.realpath(os.path.join(bk_dir_real, target_name))
+            if not target_path.startswith(bk_dir_real + os.sep) or not os.path.isfile(target_path):
+                self._send_json(404, {"error": "Requested backup file not found."})
+                return
+            try:
+                ver = verify_backup_file(target_path)
+            except Exception:
+                self.db.log_audit(session["username"], f"ADMIN_BACKUP_VERIFY_ERROR:{target_name}", self._client_ip(), 500)
+                self._send_json(500, {"error": "Backup verification failed"})
+                return
+            ver_out = {
+                "filename": target_name,
+                "status": ver["status"],
+                "size_bytes": ver["size_bytes"],
+                "sha256": ver["sha256"],
+                "sha256_verified": ver["sha256_verified"],
+                "integrity_check": ver["integrity_check"],
+            }
+            self.db.log_audit(session["username"], f"ADMIN_BACKUP_VERIFY:{ver['status']}:{target_name}", self._client_ip(), 200)
+            self._send_json(200, {"verification": ver_out})
             return
 
         # Admin-Only Individual Staff Account Creation & Password Assignment

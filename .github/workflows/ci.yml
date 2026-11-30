@@ -18,13 +18,53 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
       - name: Compile-check all Python modules
         run: python3 -m py_compile server.py db.py migrations.py backup_db.py preflight.py db_optimize.py security_audit.py traffic_sim.py load_test_1500.py perf_benchmark.py
+
+      - name: Verify frontend JS syntax, i18n keys, DOM IDs & zero retired UI
+        run: |
+          node -e "const fs=require('fs'); new Function(fs.readFileSync('public/assets/site.v1.js','utf8')); for (const p of ['public/staff.html','public/admin.html']) { const h=fs.readFileSync(p,'utf8'); new Function(h.match(/<script>([\s\S]*?)<\/script>/)[1]); } console.log('ALL JS SYNTAX OK');"
+          python3 - <<'PY'
+          import os, re
+          retired = re.compile(r'shiv|pharmac|lab_tech|sec-lab|\blab-|\blab\b|\blaboratory\b|/patient\b', re.I)
+          mr_retired = ('फार्मसी', 'औषधालय', 'लॅब', 'पॅथॉलॉजी', 'शिव मेडिकल')
+          for root, _, files in os.walk('public'):
+              for fn in sorted(files):
+                  if fn.endswith(('.html', '.css', '.js')):
+                      txt = open(os.path.join(root, fn), encoding='utf-8').read()
+                      hits = retired.findall(txt)
+                      m_hits = [w for w in mr_retired if w in txt]
+                      assert not hits and not m_hits, f'Retired refs in {fn}: {hits} {m_hits}'
+          idx = open('public/index.html', encoding='utf-8').read()
+          js = open('public/assets/site.v1.js', encoding='utf-8').read()
+          dk = set(re.findall(r'^\s{4}([a-z0-9_]+):', js, re.M))
+          ik = set(re.findall(r'data-i18n="([^"]+)"', idx))
+          pk = set(re.findall(r'data-i18n-ph="([^"]+)"', idx))
+          assert not (ik - dk) and not (pk - dk), f'Missing i18n keys: {(ik | pk) - dk}'
+          for hp, allow in [('public/index.html', {'offline-banner', 'retry-slots-btn'}), ('public/staff.html', set()), ('public/admin.html', set())]:
+              h = open(hp, encoding='utf-8').read()
+              ids = set(re.findall(r'id="([^"]+)"', h))
+              src = js if hp == 'public/index.html' else h
+              js_ids = set(re.findall(r"getElementById\('([^']+)'\)", src)) - allow
+              assert not (js_ids - ids), f'Missing DOM IDs in {hp}: {sorted(js_ids - ids)}'
+          print('Frontend checks OK')
+          PY
 
       - name: Verify idempotent SQLite migrations (Asia/Kolkata)
         run: |
           python3 migrations.py
           python3 migrations.py
+
+      - name: Verify SQLite WAL backup & SHA-256 integrity loop
+        run: |
+          python3 backup_db.py
+          python3 backup_db.py --list
+          python3 backup_db.py --verify-latest
 
       - name: Run Production Go-Live Preflight Diagnostics
         run: python3 preflight.py
@@ -32,7 +72,7 @@ jobs:
       - name: Verify SQLite EXPLAIN QUERY PLAN index usage
         run: python3 db_optimize.py
 
-      - name: Run 75-point Security, Privacy, RBAC & Perf Boundary Audit
+      - name: Run 90-point Security, Privacy, RBAC & Perf Boundary Audit
         run: python3 security_audit.py
 
       - name: Run 380-request Concurrent Traffic & Double-Booking Race Simulation

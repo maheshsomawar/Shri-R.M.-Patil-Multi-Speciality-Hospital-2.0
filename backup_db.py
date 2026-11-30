@@ -60,7 +60,7 @@ def verify_backup_file(backup_path: str) -> Dict[str, Any]:
 
 def list_backups_status(backup_dir: Optional[str] = None) -> Dict[str, Any]:
     """Inspect existing backups without returning raw data."""
-    out_dir = backup_dir or os.path.join(BASE_DIR, "backups", "db")
+    out_dir = backup_dir or os.environ.get("BACKUP_DIR") or os.path.join(BASE_DIR, "backups", "db")
     if not os.path.isdir(out_dir):
         return {"backup_dir": out_dir, "count": 0, "latest_file": None, "latest_size_bytes": 0, "files": []}
     files = sorted(glob.glob(os.path.join(out_dir, "hospital_*.db")), reverse=True)
@@ -89,7 +89,7 @@ def run_backup(
     if not os.path.isfile(src_path):
         raise FileNotFoundError(f"Database file not found: {src_path}")
 
-    out_dir = backup_dir or os.path.join(BASE_DIR, "backups", "db")
+    out_dir = backup_dir or os.environ.get("BACKUP_DIR") or os.path.join(BASE_DIR, "backups", "db")
     os.makedirs(out_dir, exist_ok=True)
     ts = datetime.now(IST).strftime("%Y%m%d_%H%M%S")
     dest_path = os.path.join(out_dir, f"hospital_{ts}.db")
@@ -149,8 +149,21 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser(description="Hospital SQLite WAL Online Backup & Verification")
     parser.add_argument("--verify", help="Verify an existing .db backup file (SHA-256 + PRAGMA integrity_check)")
+    parser.add_argument("--verify-latest", action="store_true", help="Verify the latest backup in backups/db")
+    parser.add_argument("--list", action="store_true", help="List recent backup metadata as JSON")
     args = parser.parse_args()
-    if args.verify:
+    if args.list:
+        print(json.dumps(list_backups_status(), indent=2))
+    elif args.verify_latest:
+        info = list_backups_status()
+        if not info.get("latest_file"):
+            print(json.dumps({"status": "missing", "error": "No SQLite backups found"}, indent=2))
+            raise SystemExit(1)
+        res = verify_backup_file(os.path.join(info["backup_dir"], info["latest_file"]))
+        print(json.dumps(res, indent=2))
+        if res["status"] != "ok":
+            raise SystemExit(1)
+    elif args.verify:
         res = verify_backup_file(args.verify)
         print(json.dumps(res, indent=2))
         if res["status"] != "ok":
