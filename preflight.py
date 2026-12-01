@@ -67,7 +67,7 @@ def run_preflight(cfg: Any, db: Any = None) -> Dict[str, Any]:
         for env_k in (
             "ADMIN_PASSWORD", "DR_ROHAN_PASSWORD", "DR_RAHUL_PASSWORD",
             "DR_MANJUSHA_PASSWORD", "DR_SNEHAL_PASSWORD", "RECEPTION_PASSWORD",
-            "NURSE_PASSWORD", "PHARMACIST_PASSWORD", "LAB_TECH_PASSWORD", "BILLING_PASSWORD",
+            "NURSE_PASSWORD", "BILLING_PASSWORD",
         )
         if _is_placeholder(os.environ.get(env_k, ""))
     ]

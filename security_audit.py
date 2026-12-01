@@ -2748,12 +2748,30 @@ def run_audit() -> Dict[str, Any]:
                 f"encoded={st_trv1}/{st_trv2}/{st_trv4}, nullbyte={st_trv3}",
             )
 
-            # 87. Zero Active Retired Accounts & Admin Creation Guard
+            # 87. Zero Active Retired Accounts, Reactivation Guard & Admin Creation Guard
             conn87 = sqlite3.connect(cfg.db_path)
+            conn87.execute(
+                """
+                INSERT OR IGNORE INTO users (username, full_name, role, department, password_hash, active, email, created_at)
+                VALUES ('legacy_phm_test', 'Legacy Phm', 'pharmacist', 'Pharmacy', 'scrypt$16384$8$1$00$00', 0, 'legacyphm@example.com', 1)
+                """
+            )
+            conn87.commit()
             active_retired_cnt = conn87.execute(
                 "SELECT COUNT(*) FROM users WHERE role IN ('pharmacist', 'lab_tech') AND COALESCE(active, 1) = 1"
             ).fetchone()[0]
             conn87.close()
+            st_react_ph, _, _ = http_req(
+                port,
+                "PATCH",
+                "/api/admin/users/legacy_phm_test",
+                body={"active": True},
+                headers={"Cookie": admin_cookie, "X-CSRF-Token": admin_csrf},
+            )
+            retired_otp_blocked = srv.db.create_password_reset_code("legacy_phm_test", email="legacyphm@example.com") is None
+            retired_list_hidden = all(
+                u.get("role") not in ("pharmacist", "lab_tech") for u in srv.db.list_staff_users()
+            )
             st_cr_ph, _, _ = http_req(
                 port,
                 "POST",
@@ -2768,10 +2786,18 @@ def run_audit() -> Dict[str, Any]:
                 body={"username": "new_lab", "full_name": "Blocked Lab", "role": "lab_tech", "password": "BlockedLab#2026"},
                 headers={"Cookie": admin_cookie, "X-CSRF-Token": admin_csrf},
             )
+            pf_txt = open(os.path.join(BASE_DIR, "preflight.py"), encoding="utf-8").read()
+            pf_clean = "PHARMACIST_PASSWORD" not in pf_txt and "LAB_TECH_PASSWORD" not in pf_txt
             record(
                 "Zero Active Retired Accounts & Admin Creation of Retired Roles Blocked (400)",
-                active_retired_cnt == 0 and st_cr_ph == 400 and st_cr_lt == 400,
-                f"active_retired={active_retired_cnt}, create_phm={st_cr_ph}, create_lab={st_cr_lt}",
+                active_retired_cnt == 0
+                and st_react_ph == 404
+                and retired_otp_blocked
+                and retired_list_hidden
+                and st_cr_ph == 400
+                and st_cr_lt == 400
+                and pf_clean,
+                f"active_retired={active_retired_cnt}, reactivate={st_react_ph}, otp_blk={retired_otp_blocked}, list_hidden={retired_list_hidden}, create_phm={st_cr_ph}, create_lab={st_cr_lt}, pf_clean={pf_clean}",
             )
 
             # 88. Security Headers Across All Portals (/, /staff, /admin, /patient)
