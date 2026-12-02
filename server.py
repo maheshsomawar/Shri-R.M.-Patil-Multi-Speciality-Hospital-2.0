@@ -38,7 +38,7 @@ from datetime import datetime
 from email.message import EmailMessage
 from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, Deque, Dict, Optional, Tuple
+from typing import Any, Deque, Dict, List, Optional, Tuple, Union
 from urllib import error as urllib_error, request as urllib_request
 from urllib.parse import parse_qs, quote, urlparse
 
@@ -303,13 +303,93 @@ class TokenSigner:
             return None
 
 
+def _is_placeholder_secret(raw_value: str, min_len: int = 32) -> bool:
+    """Return True when a secret is missing, too short, or still contains template placeholders."""
+    val = (raw_value or "").strip()
+    lower = val.lower()
+    return len(val) < min_len or any(tok in lower for tok in ("replace_with", "change_me", "placeholder", "replace_me"))
+
+
 def _safe_server_secret(raw_value: str, min_len: int = 32) -> str:
     """Reject empty, short, or placeholder secrets and generate an ephemeral cryptographic key."""
     val = (raw_value or "").strip()
-    lower = val.lower()
-    if len(val) < min_len or any(tok in lower for tok in ("replace_with", "change_me", "placeholder", "replace_me")):
+    if _is_placeholder_secret(val, min_len=min_len):
         return secrets.token_hex(32)
     return val
+
+
+def _parse_trusted_proxy_networks(
+    raw_cidrs: str,
+) -> Tuple[Union[ipaddress.IPv4Network, ipaddress.IPv6Network], ...]:
+    """Parse explicit proxy IPs/CIDRs allowed to supply X-Real-IP when TRUST_PROXY=true."""
+    nets: List[Union[ipaddress.IPv4Network, ipaddress.IPv6Network]] = []
+    for item in (raw_cidrs or "").split(","):
+        tok = item.strip()
+        if not tok:
+            continue
+        try:
+            nets.append(ipaddress.ip_network(tok, strict=False))
+        except ValueError as exc:
+            raise ValueError(f"Invalid TRUSTED_PROXY_CIDRS entry: {tok!r}") from exc
+    return tuple(nets)
+
+
+class BoundedFailureMap:
+    """Thread-safe bounded per-account sliding-window failure tracker."""
+
+    def __init__(self, window_sec: float = 300.0, max_failures: int = 5, max_keys: int = 4096) -> None:
+        self._lock = threading.RLock()
+        self._window_sec = window_sec
+        self._max_failures = max_failures
+        self._max_keys = max(64, max_keys)
+        self._buckets: Dict[str, Deque[float]] = collections.defaultdict(collections.deque)
+
+    def _evict_if_full(self, now_m: float) -> None:
+        cutoff = now_m - self._window_sec
+        stale = [k for k, dq in list(self._buckets.items()) if not dq or dq[-1] <= cutoff]
+        for k in stale:
+            self._buckets.pop(k, None)
+        while len(self._buckets) >= self._max_keys:
+            oldest = next(iter(self._buckets))
+            self._buckets.pop(oldest, None)
+
+    def is_locked(self, key: str, now_m: Optional[float] = None) -> bool:
+        now_val = time.monotonic() if now_m is None else now_m
+        cutoff = now_val - self._window_sec
+        with self._lock:
+            dq = self._buckets.get(key)
+            if not dq:
+                return False
+            while dq and dq[0] <= cutoff:
+                dq.popleft()
+            if not dq:
+                self._buckets.pop(key, None)
+                return False
+            return len(dq) >= self._max_failures
+
+    def record(self, key: str, now_m: Optional[float] = None) -> int:
+        now_val = time.monotonic() if now_m is None else now_m
+        cutoff = now_val - self._window_sec
+        with self._lock:
+            if key not in self._buckets and len(self._buckets) >= self._max_keys:
+                self._evict_if_full(now_val)
+            dq = self._buckets[key]
+            while dq and dq[0] <= cutoff:
+                dq.popleft()
+            dq.append(now_val)
+            return len(dq)
+
+    def clear(self, key: str) -> None:
+        with self._lock:
+            self._buckets.pop(key, None)
+
+    def __getitem__(self, key: str) -> Deque[float]:
+        with self._lock:
+            return self._buckets[key]
+
+    def __len__(self) -> int:
+        with self._lock:
+            return len(self._buckets)
 
 
 class AppConfig:
@@ -319,8 +399,13 @@ class AppConfig:
         self.port = int(os.environ.get("PORT", "8080"))
         self.debug = os.environ.get("DEBUG", "false").lower() == "true"
         self.trust_proxy = os.environ.get("TRUST_PROXY", "false").lower() == "true"
+        self.trusted_proxy_cidrs_raw = os.environ.get("TRUSTED_PROXY_CIDRS", "127.0.0.1/32,::1/128")
+        self.trusted_proxy_networks = _parse_trusted_proxy_networks(self.trusted_proxy_cidrs_raw)
         self.secure_cookies = os.environ.get("SECURE_COOKIES", "false").lower() == "true"
-        self.session_secret = _safe_server_secret(os.environ.get("SESSION_SECRET", ""), min_len=32)
+        raw_session_secret = os.environ.get("SESSION_SECRET", "")
+        self._ephemeral_session_secret = _is_placeholder_secret(raw_session_secret, min_len=32)
+        self.session_secret = _safe_server_secret(raw_session_secret, min_len=32)
+        self.strict_startup = os.environ.get("STRICT_STARTUP", "false").lower() == "true"
         self.sms_api_key = os.environ.get("SMS_GATEWAY_API_KEY", "")
         self.sms_provider = os.environ.get("SMS_PROVIDER", "").strip().lower()
         self.sms_dlt_entity_id = os.environ.get("SMS_DLT_ENTITY_ID", "").strip()
@@ -346,6 +431,11 @@ class AppConfig:
         origins_raw = os.environ.get("ALLOWED_ORIGINS", "http://127.0.0.1:8080,http://localhost:8080")
         self.allowed_origins = {o.strip() for o in origins_raw.split(",") if o.strip()}
         self.db_path = os.environ.get("DB_PATH", os.path.join(BASE_DIR, "data", "hospital.db"))
+        self.max_workers = max(4, int(os.environ.get("MAX_WORKERS", "64")))
+        self.max_concurrent_requests = max(
+            self.max_workers,
+            int(os.environ.get("MAX_CONCURRENT_REQUESTS", str(max(256, self.max_workers * 4)))),
+        )
         self.rate_limit_public = int(os.environ.get("RATE_LIMIT_PUBLIC", "120"))
         self.rate_limit_booking = int(os.environ.get("RATE_LIMIT_BOOKING", "15"))
         self.rate_limit_login = int(os.environ.get("RATE_LIMIT_LOGIN", "10"))
@@ -360,6 +450,32 @@ class AppConfig:
             "nurse": os.environ.get("NURSE_PASSWORD", "").strip() or secrets.token_urlsafe(20),
             "billing_desk": os.environ.get("BILLING_PASSWORD", "").strip() or secrets.token_urlsafe(20),
         }
+        if self.strict_startup:
+            violations = self.validate_production_startup(raw_session_secret)
+            if violations:
+                raise RuntimeError("STRICT_STARTUP aborted server boot: " + "; ".join(violations))
+
+    def validate_production_startup(self, raw_session_secret: Optional[str] = None) -> List[str]:
+        """Return blocking production security violations (used when STRICT_STARTUP=true)."""
+        violations: List[str] = []
+        ephemeral = (
+            self._ephemeral_session_secret
+            if raw_session_secret is None
+            else _is_placeholder_secret(raw_session_secret, min_len=32)
+        )
+        if self.debug:
+            violations.append("DEBUG must be false")
+        if ephemeral:
+            violations.append("SESSION_SECRET must be a persistent 32+ character non-placeholder secret")
+        if not self.secure_cookies:
+            violations.append("SECURE_COOKIES must be true")
+        if not self.allowed_origins or "*" in self.allowed_origins or any(
+            "127.0.0.1" in o or "localhost" in o for o in self.allowed_origins
+        ):
+            violations.append("ALLOWED_ORIGINS must exclude localhost/127.0.0.1 and wildcards")
+        if self.trust_proxy and not self.trusted_proxy_networks:
+            violations.append("TRUSTED_PROXY_CIDRS must specify at least one proxy IP/CIDR when TRUST_PROXY=true")
+        return violations
 
 
 class MetricsCollector:
@@ -462,12 +578,11 @@ class HospitalServer(ThreadingHTTPServer):
         self.metrics = MetricsCollector()
         self.public_cache = PublicTTLCache(ttl_sec=30.0)
         self.idempotency_cache = PublicTTLCache(ttl_sec=600.0)
-        max_workers = int(os.environ.get("MAX_WORKERS", "64"))
-        self._pool = concurrent.futures.ThreadPoolExecutor(max_workers=max_workers)
-        max_concurrent = int(os.environ.get("MAX_CONCURRENT_REQUESTS", str(max(256, max_workers * 4))))
-        self._concurrency_sem = threading.BoundedSemaphore(max_concurrent)
-        self._login_lock = threading.Lock()
-        self._login_failures: Dict[str, Deque[float]] = collections.defaultdict(collections.deque)
+        self._pool = concurrent.futures.ThreadPoolExecutor(max_workers=config.max_workers)
+        self._concurrency_sem = threading.BoundedSemaphore(config.max_concurrent_requests)
+        self._login_failures = BoundedFailureMap(window_sec=300.0, max_failures=5, max_keys=4096)
+        self._login_lock = self._login_failures._lock
+        self._otp_failures = BoundedFailureMap(window_sec=600.0, max_failures=5, max_keys=4096)
 
     def process_request(self, request, client_address) -> None:
         request.settimeout(10.0)
@@ -555,18 +670,27 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
 
     def _client_ip(self) -> str:
         peer = self.client_address[0] if self.client_address else "unknown"
-        if self.cfg.trust_proxy:
-            is_trusted_proxy = peer in ("127.0.0.1", "::1")
-            if not is_trusted_proxy:
-                try:
-                    ip_obj = ipaddress.ip_address(peer)
-                    is_trusted_proxy = ip_obj.is_loopback or ip_obj.is_private
-                except ValueError:
-                    is_trusted_proxy = False
+        if self.cfg.trust_proxy and self.cfg.trusted_proxy_networks:
+            try:
+                ip_obj = ipaddress.ip_address(peer)
+                if getattr(ip_obj, "ipv4_mapped", None):
+                    ip_obj = ip_obj.ipv4_mapped
+                is_trusted_proxy = any(
+                    ip_obj.version == net.version and ip_obj in net
+                    for net in self.cfg.trusted_proxy_networks
+                )
+            except ValueError:
+                is_trusted_proxy = False
             if is_trusted_proxy:
                 real_ip = (self.headers.get("X-Real-IP") or "").strip()
-                if real_ip and re.fullmatch(r"[0-9a-fA-F.:]{3,45}", real_ip):
-                    return real_ip
+                if real_ip:
+                    try:
+                        client_obj = ipaddress.ip_address(real_ip)
+                        if getattr(client_obj, "ipv4_mapped", None):
+                            client_obj = client_obj.ipv4_mapped
+                        return str(client_obj)
+                    except ValueError:
+                        pass
         return peer
 
     def _has_real_sms_key(self) -> bool:
@@ -1844,18 +1968,14 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
             username = str(body.get("username", "")).strip().lower()
             password = str(body.get("password", ""))
             now_m = time.monotonic()
-            with self.server._login_lock:  # type: ignore[attr-defined]
-                dq = self.server._login_failures[username]  # type: ignore[attr-defined]
-                while dq and dq[0] <= now_m - 300.0:
-                    dq.popleft()
-                if len(dq) >= 5:
-                    self.db.log_audit(username or "anonymous", "ACCOUNT_LOCKED_BRUTEFORCE", self._client_ip(), 429)
-                    self._send_json(
-                        429,
-                        {"error": "Account temporarily locked due to too many failed login attempts. Try again in 5 minutes."},
-                        extra_headers={"Retry-After": "300"},
-                    )
-                    return
+            if self.server._login_failures.is_locked(username, now_m):  # type: ignore[attr-defined]
+                self.db.log_audit(username or "anonymous", "ACCOUNT_LOCKED_BRUTEFORCE", self._client_ip(), 429)
+                self._send_json(
+                    429,
+                    {"error": "Account temporarily locked due to too many failed login attempts. Try again in 5 minutes."},
+                    extra_headers={"Retry-After": "300"},
+                )
+                return
             user = self.db.get_user_by_username(username)
             if (
                 not user
@@ -1863,8 +1983,7 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 or str(user.get("role", "")).lower() in ("pharmacist", "lab_tech")
                 or int(user.get("active", 1)) == 0
             ):
-                with self.server._login_lock:  # type: ignore[attr-defined]
-                    self.server._login_failures[username].append(now_m)  # type: ignore[attr-defined]
+                self.server._login_failures.record(username, now_m)  # type: ignore[attr-defined]
                 self.db.log_audit(username or "anonymous", "LOGIN_FAILED", self._client_ip(), 401)
                 self._send_json(401, {"error": "Invalid username or password"})
                 return
@@ -1878,16 +1997,14 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                     )
                     return
                 if not self.db.consume_totp_login_step(username, totp_code):
-                    with self.server._login_lock:  # type: ignore[attr-defined]
-                        self.server._login_failures[username].append(now_m)  # type: ignore[attr-defined]
+                    self.server._login_failures.record(username, now_m)  # type: ignore[attr-defined]
                     self.db.log_audit(username, "LOGIN_MFA_FAILED", self._client_ip(), 401)
                     self._send_json(
                         401,
                         {"error": "Invalid or already used authenticator code.", "mfa_required": True},
                     )
                     return
-            with self.server._login_lock:  # type: ignore[attr-defined]
-                self.server._login_failures[username].clear()  # type: ignore[attr-defined]
+            self.server._login_failures.clear(username)  # type: ignore[attr-defined]
             prev_cookie = self.headers.get("Cookie", "")
             if prev_cookie:
                 prev_jar = cookies.SimpleCookie()
@@ -2600,8 +2717,8 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 self.db.log_audit(session["username"], "PASSWORD_CHANGE_FAILED", self._client_ip(), code)
                 self._send_json(code, {"error": "Current password is incorrect." if code == 401 else "Account not found."})
                 return
-            with self.server._login_lock:  # type: ignore[attr-defined]
-                self.server._login_failures[session["username"]].clear()  # type: ignore[attr-defined]
+            self.server._login_failures.clear(session["username"])  # type: ignore[attr-defined]
+            self.server._otp_failures.clear(session["username"])  # type: ignore[attr-defined]
             auth_state = self.db.get_user_auth_state(session["username"]) or {}
             new_csrf, set_cookie = self._mint_session_cookie(
                 session["username"],
@@ -2882,8 +2999,8 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
             if not ok:
                 self._send_json(404, {"error": "Staff account not found"})
                 return
-            with self.server._login_lock:  # type: ignore[attr-defined]
-                self.server._login_failures[target_u].clear()  # type: ignore[attr-defined]
+            self.server._login_failures.clear(target_u)  # type: ignore[attr-defined]
+            self.server._otp_failures.clear(target_u)  # type: ignore[attr-defined]
             self.db.log_audit(session["username"], f"ADMIN_RESET_PASSWORD:{target_u}", self._client_ip(), 200)
             self._send_json(200, {"message": f"Password updated for {target_u}"})
             return
@@ -2946,7 +3063,7 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
             self._send_json(200, {"message": "If the username and recovery email/phone match, a 6-digit reset code has been dispatched."})
             return
 
-        # Reset Password with 6-Digit Recovery Code (Single-use, 10-min expiry, scrypt hashed)
+        # Reset Password with 6-Digit Recovery Code (Single-use, 10-min expiry, scrypt hashed, OTP lockout)
         if path == "/api/auth/reset-password":
             if not self._check_rate_limit("login", self.cfg.rate_limit_login, 60.0):
                 return
@@ -2964,13 +3081,33 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
             if pw_err:
                 self._send_json(400, {"error": pw_err})
                 return
+            now_m = time.monotonic()
+            if self.server._otp_failures.is_locked(username, now_m):  # type: ignore[attr-defined]
+                self.db.log_audit(username, "PASSWORD_RESET_LOCKED", self._client_ip(), 429)
+                self._send_json(
+                    429,
+                    {"error": "Too many invalid recovery code attempts. Request a new code after 10 minutes."},
+                    extra_headers={"Retry-After": "600"},
+                )
+                return
             ok = self.db.reset_password_with_code(username, code, new_pw)
             if not ok:
+                fails = self.server._otp_failures.record(username, now_m)  # type: ignore[attr-defined]
+                if fails >= 5:
+                    # Burn active unused tokens in SQLite so guessed/leaked codes cannot outlive memory lockout
+                    self.db.invalidate_password_reset_tokens(username)
+                    self.db.log_audit(username, "PASSWORD_RESET_LOCKED", self._client_ip(), 429)
+                    self._send_json(
+                        429,
+                        {"error": "Too many invalid recovery code attempts. Recovery code invalidated; request a new code after 10 minutes."},
+                        extra_headers={"Retry-After": "600"},
+                    )
+                    return
                 self.db.log_audit(username, "PASSWORD_RESET_FAILED", self._client_ip(), 400)
                 self._send_json(400, {"error": "Invalid or expired recovery code."})
                 return
-            with self.server._login_lock:  # type: ignore[attr-defined]
-                self.server._login_failures[username].clear()  # type: ignore[attr-defined]
+            self.server._login_failures.clear(username)  # type: ignore[attr-defined]
+            self.server._otp_failures.clear(username)  # type: ignore[attr-defined]
             self.db.log_audit(username, "PASSWORD_RESET_SUCCESS", self._client_ip(), 200)
             self._send_json(200, {"message": "Password updated successfully. Please sign in with your new password."})
             return
@@ -3434,6 +3571,10 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
 
 def create_server(config: Optional[AppConfig] = None) -> HospitalServer:
     cfg = config or AppConfig()
+    if getattr(cfg, "strict_startup", False):
+        violations = cfg.validate_production_startup()
+        if violations:
+            raise RuntimeError("STRICT_STARTUP aborted server boot: " + "; ".join(violations))
     db = HospitalDB(cfg.db_path)
     db.seed_default_staff(cfg.staff_passwords)
     return HospitalServer((cfg.host, cfg.port), HospitalRequestHandler, cfg, db)

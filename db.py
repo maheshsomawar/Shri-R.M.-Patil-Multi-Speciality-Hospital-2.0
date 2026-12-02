@@ -1889,11 +1889,23 @@ class HospitalDB:
                 return None
             code = f"{secrets.randbelow(900000) + 100000}"
             tok_hash = hashlib.sha256(f"{username}:{code}".encode("utf-8")).hexdigest()
+            # Keep at most one active recovery OTP per account to shrink guessing surface
+            conn.execute("UPDATE password_reset_tokens SET used = 1 WHERE username = ? AND used = 0", (username,))
             conn.execute(
                 "INSERT INTO password_reset_tokens (username, token_hash, expires_at, used, created_at) VALUES (?, ?, ?, 0, ?)",
                 (username, tok_hash, now + 600, now),
             )
             return code
+
+    def invalidate_password_reset_tokens(self, username: str) -> int:
+        """Burn all active unused reset OTPs for an account (e.g., after repeated invalid OTP attempts)."""
+        with self._booking_lock:
+            with self._connect() as conn:
+                cur = conn.execute(
+                    "UPDATE password_reset_tokens SET used = 1 WHERE username = ? AND used = 0",
+                    (username,),
+                )
+                return int(cur.rowcount or 0)
 
     def reset_password_with_code(self, username: str, code: str, new_password: str) -> bool:
         """Consume a valid single-use reset OTP and rotate the user's scrypt password hash."""

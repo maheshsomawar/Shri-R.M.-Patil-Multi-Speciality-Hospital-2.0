@@ -13,7 +13,8 @@ nano .env
 ```
 Verify inside `.env`:
 - `DEBUG=false`
-- `TRUST_PROXY=true` (so Caddy forwards each patient's real IP via `X-Real-IP`)
+- `STRICT_STARTUP=true` (blocks server startup if `SESSION_SECRET` or cookies/CORS are insecure)
+- `TRUST_PROXY=true` paired with explicit `TRUSTED_PROXY_CIDRS=127.0.0.1/32,::1/128` (set your Docker bridge subnet if Caddy runs in another container)
 - `SECURE_COOKIES=true` (enforces HTTPS-only session cookies)
 - `HOST=0.0.0.0` (inside Docker) or `HOST=127.0.0.1` (direct Linux host behind Caddy)
 - `PUBLIC_BASE_URL=https://shrirmppatilhospital.in` (powers canonical `/sitemap.xml`)

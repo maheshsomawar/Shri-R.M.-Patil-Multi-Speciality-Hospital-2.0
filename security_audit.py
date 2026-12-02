@@ -1970,7 +1970,7 @@ def run_audit() -> Dict[str, Any]:
             )
             portals_ok = (
                 "l.ip_address || l.client_ip" in adm_html
-                and "92 / 92 PASS" in adm_html
+                and "95 / 95 PASS" in adm_html
                 and 'rel="noopener noreferrer"' in stf_html
                 and "noopener,noreferrer" in stf_html
                 and '<link rel="icon"' in idx_html
@@ -3026,6 +3026,135 @@ def run_audit() -> Dict[str, Any]:
                     and csv_safe_ok
                 ),
                 f"unauth={st_sum_unauth}/{st_exp_unauth}, rbac={st_exp_rec}/{st_exp_doc}/{st_exp_pat}/{st_rfd_rec}, sqli={st_exp_sqli}, sum={st_sum_ok}, csv={st_exp_ok}, safe={csv_safe_ok}",
+            )
+
+            # 93. Explicit TRUSTED_PROXY_CIDRS Rejects Arbitrary Private Peers
+            from server import BoundedFailureMap, HospitalRequestHandler, _parse_trusted_proxy_networks
+
+            stub_req = HospitalRequestHandler.__new__(HospitalRequestHandler)
+            stub_req.server = srv
+            prev_tp_93 = cfg.trust_proxy
+            prev_nets_93 = cfg.trusted_proxy_networks
+            try:
+                cfg.trust_proxy = True
+                cfg.trusted_proxy_networks = _parse_trusted_proxy_networks("127.0.0.1/32,::1/128")
+                stub_req.headers = {"X-Real-IP": "203.0.113.55"}
+                stub_req.client_address = ("10.1.2.3", 51001)
+                ip_untrusted_10 = stub_req._client_ip()
+                stub_req.client_address = ("172.18.0.5", 51002)
+                ip_untrusted_172 = stub_req._client_ip()
+                stub_req.client_address = ("127.0.0.1", 51003)
+                ip_trusted_loopback = stub_req._client_ip()
+                stub_req.headers = {"X-Real-IP": "not-an-ip:999"}
+                ip_bad_hdr = stub_req._client_ip()
+                cfg.trusted_proxy_networks = _parse_trusted_proxy_networks("172.18.0.0/16")
+                stub_req.client_address = ("172.18.0.5", 51004)
+                stub_req.headers = {"X-Real-IP": "203.0.113.58"}
+                ip_explicit_cidr = stub_req._client_ip()
+            finally:
+                cfg.trust_proxy = prev_tp_93
+                cfg.trusted_proxy_networks = prev_nets_93
+            record(
+                "Explicit TRUSTED_PROXY_CIDRS Allowlist & Arbitrary Private Peer Rejection",
+                (
+                    ip_untrusted_10 == "10.1.2.3"
+                    and ip_untrusted_172 == "172.18.0.5"
+                    and ip_trusted_loopback == "203.0.113.55"
+                    and ip_bad_hdr == "127.0.0.1"
+                    and ip_explicit_cidr == "203.0.113.58"
+                ),
+                f"untrusted_10={ip_untrusted_10}, untrusted_172={ip_untrusted_172}, loopback={ip_trusted_loopback}, bad_hdr={ip_bad_hdr}, cidr={ip_explicit_cidr}",
+            )
+
+            # 94. Recovery OTP Brute-Force Lockout, Active Token Burn, Single-Active-OTP & Bounded Failure Memory
+            srv.db.update_user_recovery_contact("dr_rahul", "dr.rahul@gmail.com", "9822334401")
+            otp1 = srv.db.create_password_reset_code("dr_rahul", email="dr.rahul@gmail.com")
+            otp2 = srv.db.create_password_reset_code("dr_rahul", email="dr.rahul@gmail.com")
+            st_superseded, _, _ = http_req(
+                port,
+                "POST",
+                "/api/auth/reset-password",
+                body={"username": "dr_rahul", "code": otp1 or "111111", "new_password": "RahulSuperseded#2026"},
+            )
+            bad_otp_guess = "000001" if otp2 != "000001" else "000002"
+            otp_guess_codes = []
+            otp_retry_hdr = ""
+            # 1 attempt already used by otp1 failure above; 4 more reach threshold 5 -> 429 lockout
+            for _ in range(4):
+                st_og, h_og, _ = http_req(
+                    port,
+                    "POST",
+                    "/api/auth/reset-password",
+                    body={"username": "dr_rahul", "code": bad_otp_guess, "new_password": "RahulGuess#2026"},
+                )
+                otp_guess_codes.append(st_og)
+                if st_og == 429:
+                    otp_retry_hdr = h_og.get("retry-after", "")
+            st_locked_real_otp, _, _ = http_req(
+                port,
+                "POST",
+                "/api/auth/reset-password",
+                body={"username": "dr_rahul", "code": otp2 or "222222", "new_password": "RahulBlocked#2026"},
+            )
+            srv._otp_failures.clear("dr_rahul")
+            # Even after lockout expires/clears, the previous otp2 MUST remain burned (used=1) in SQLite
+            st_burned_otp, _, _ = http_req(
+                port,
+                "POST",
+                "/api/auth/reset-password",
+                body={"username": "dr_rahul", "code": otp2 or "222222", "new_password": "RahulBurned#2026"},
+            )
+            bf_cap = BoundedFailureMap(window_sec=300.0, max_failures=5, max_keys=64)
+            for idx_bf in range(150):
+                bf_cap.record(f"user_{idx_bf}")
+            record(
+                "Recovery OTP Brute-Force Lockout, Active Token Burn & Bounded Failure Memory",
+                (
+                    bool(otp1 and otp2 and otp1 != otp2)
+                    and st_superseded == 400
+                    and otp_guess_codes[:3] == [400, 400, 400]
+                    and otp_guess_codes[3] == 429
+                    and otp_retry_hdr == "600"
+                    and st_locked_real_otp == 429
+                    and st_burned_otp == 400
+                    and len(bf_cap) <= 64
+                ),
+                f"superseded={st_superseded}, guesses={otp_guess_codes}, retry={otp_retry_hdr}, locked_real={st_locked_real_otp}, burned_db={st_burned_otp}, cap={len(bf_cap)}/64",
+            )
+
+            # 95. STRICT_STARTUP Production Fail-Safe & Preflight Proxy CIDR Validation
+            from preflight import run_preflight
+            from server import AppConfig as _AuditAppConfig, create_server as _audit_create_server
+
+            strict_cfg = _AuditAppConfig()
+            strict_cfg.db_path = cfg.db_path
+            strict_cfg.strict_startup = True
+            strict_cfg._ephemeral_session_secret = True
+            strict_cfg.secure_cookies = False
+            strict_raised = False
+            try:
+                _audit_create_server(strict_cfg)
+            except RuntimeError as exc_95:
+                strict_raised = "STRICT_STARTUP" in str(exc_95)
+            pf_bad_proxy_cfg = _AuditAppConfig()
+            pf_bad_proxy_cfg.db_path = cfg.db_path
+            pf_bad_proxy_cfg.trust_proxy = True
+            pf_bad_proxy_cfg.trusted_proxy_networks = _parse_trusted_proxy_networks("0.0.0.0/0")
+            pf_bad_proxy_res = {c["id"]: c["level"] for c in run_preflight(pf_bad_proxy_cfg)["checks"]}
+            pf_empty_proxy_cfg = _AuditAppConfig()
+            pf_empty_proxy_cfg.db_path = cfg.db_path
+            pf_empty_proxy_cfg.trust_proxy = True
+            pf_empty_proxy_cfg.trusted_proxy_networks = ()
+            pf_empty_proxy_res = {c["id"]: c["level"] for c in run_preflight(pf_empty_proxy_cfg)["checks"]}
+            record(
+                "STRICT_STARTUP Fail-Closed Boot Guard & Preflight Proxy CIDR Enforcement",
+                (
+                    strict_raised
+                    and pf_bad_proxy_res.get("trust_proxy") == "fail"
+                    and pf_empty_proxy_res.get("trust_proxy") == "fail"
+                    and "strict_startup" in pf_bad_proxy_res
+                ),
+                f"strict_raised={strict_raised}, wildcard_proxy={pf_bad_proxy_res.get('trust_proxy')}, empty_proxy={pf_empty_proxy_res.get('trust_proxy')}",
             )
 
             srv.rate_limiter._buckets.clear()

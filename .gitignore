@@ -6,6 +6,7 @@
 
 # Databases & Runtime Data
 data/
+backups/
 *.db
 *.db-wal
 *.db-shm
