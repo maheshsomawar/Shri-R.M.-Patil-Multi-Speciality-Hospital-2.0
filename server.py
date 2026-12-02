@@ -19,10 +19,12 @@ Features & Security Controls:
 import base64
 import collections
 import concurrent.futures
+import csv
 import gzip
 import hashlib
 import hmac
 import html
+import io
 import ipaddress
 import json
 import os
@@ -157,6 +159,19 @@ def sanitize_text(value: str, max_len: int = 300) -> str:
     cleaned = EVENT_HANDLER_RE.sub("", cleaned)
     cleaned = cleaned.strip()[:max_len]
     return html.escape(cleaned, quote=True)
+
+
+def csv_safe_cell(value: Any) -> str:
+    """Strip CR/LF and guard non-numeric strings against spreadsheet CSV formula injection."""
+    raw = str(value if value is not None else "").replace("\r", " ").replace("\n", " ").strip()
+    if not raw:
+        return ""
+    if re.fullmatch(r"-?\d+(?:\.\d+)?", raw):
+        return raw
+    stripped = raw.lstrip()
+    if stripped and stripped[0] in ("=", "+", "-", "@", "\t"):
+        return "'" + raw
+    return raw
 
 
 def validate_date_str(date_str: str) -> Optional[str]:
@@ -825,6 +840,16 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _send_print_html(self, page: bytes) -> None:
+        self.server.metrics.record(200)  # type: ignore[attr-defined]
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(page)))
+        self._apply_security_headers(is_api=False)
+        self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, private")
+        self.end_headers()
+        self.wfile.write(page)
+
     def _send_body_error(self, err: Optional[str]) -> None:
         status = 413 if err == PAYLOAD_TOO_LARGE_ERR else 400
         self._send_json(status, {"error": err or "Bad request"})
@@ -1243,6 +1268,190 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
             self._send_json(200, {"invoices": rows, "count": len(rows)})
             return
 
+        if path.startswith("/api/billing/invoices/") and path.endswith("/print"):
+            session = self._get_session()
+            if not session:
+                self._send_json(401, {"error": "Authentication required"})
+                return
+            parts = path.strip("/").split("/")
+            if len(parts) != 5:
+                self._send_json(400, {"error": "Invalid invoice print route"})
+                return
+            try:
+                inv_id = int(parts[3])
+            except ValueError:
+                self._send_json(400, {"error": "Invalid invoice ID"})
+                return
+            inv = self.db.get_invoice_detail(inv_id)
+            if not inv:
+                self._send_json(404, {"error": "Invoice not found"})
+                return
+            role = session.get("role")
+            if role == "patient":
+                prof = self.db.get_patient_profile(session["username"])
+                if not prof or (inv.get("patient_code") != prof["patient_code"] and inv.get("mobile") != prof["mobile"]):
+                    self._send_json(403, {"error": "Access denied to this invoice"})
+                    return
+            elif role not in ("admin", "billing", "receptionist"):
+                self._send_json(403, {"error": "Access denied"})
+                return
+            legacy_extra = int(inv.get("lab_inr") or 0) + int(inv.get("pharmacy_inr") or 0)
+            legacy_row = (
+                f"<tr><td style='padding:8px;border-bottom:1px solid #e2e8f0;'>Prior Ancillary Charges (Archived)</td>"
+                f"<td style='padding:8px;border-bottom:1px solid #e2e8f0;text-align:right;'>₹{legacy_extra}</td></tr>"
+                if legacy_extra > 0
+                else ""
+            )
+            rfd_block = (
+                f"<p style='margin-top:10px;padding:10px;border-radius:6px;background:#fffbeb;border:1px solid #fde68a;color:#92400e;'>"
+                f"<strong>Refund Processed:</strong> {html.escape(str(inv['refund_code']))} · "
+                f"₹{int(inv.get('refund_amount_inr') or 0)} · Reason: {html.escape(str(inv.get('refund_reason') or '-'))}</p>"
+                if inv.get("refund_code")
+                else ""
+            )
+            mode_label = "Video Teleconsultation" if inv.get("consultation_type") == "video_call" else "Hospital Visit (OPD)"
+            eff_status = (
+                "REFUNDED"
+                if inv.get("refund_code") or str(inv.get("payment_status", "")).upper() == "REFUNDED"
+                else ("PAID" if str(inv.get("payment_status", "")).upper() == "PAID" or inv.get("status") == "PAID" else "UNPAID")
+            )
+            body_html = f"""
+              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
+                <h2 style="margin:0;color:#0d9488;">Official Hospital Tax Invoice</h2>
+                <span style="padding:4px 10px;border-radius:999px;font-weight:bold;font-size:12px;background:{'#dcfce7' if eff_status == 'PAID' else ('#fef3c7' if eff_status == 'REFUNDED' else '#fee2e2')};color:{'#166534' if eff_status == 'PAID' else ('#92400e' if eff_status == 'REFUNDED' else '#991b1b')};">{html.escape(eff_status)}</span>
+              </div>
+              <p><strong>Invoice No:</strong> {html.escape(str(inv['invoice_number']))} &nbsp;|&nbsp; <strong>Issued:</strong> {html.escape(str(inv.get('created_at_ist') or ''))}<br/>
+              <strong>Appointment No:</strong> {html.escape(str(inv['appointment_number']))} ({html.escape(str(inv['appointment_date']))} {html.escape(str(inv.get('slot_time') or ''))} · {html.escape(mode_label)})<br/>
+              <strong>Patient:</strong> {html.escape(str(inv['first_name']))} {html.escape(str(inv['last_name']))} · Mobile: {html.escape(str(inv['mobile']))}<br/>
+              <strong>Department / Doctor:</strong> {html.escape(str(inv['department']))}{' (Reg. ' + html.escape(str(inv['doctor_reg_no'])) + ')' if inv.get('doctor_reg_no') else ''}</p>
+              <table style="width:100%;border-collapse:collapse;margin:14px 0;font-size:14px;">
+                <thead>
+                  <tr style="background:#f1f5f9;">
+                    <th style="padding:8px;text-align:left;border-bottom:2px solid #cbd5e1;">Description</th>
+                    <th style="padding:8px;text-align:right;border-bottom:2px solid #cbd5e1;">Amount (INR)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td style="padding:8px;border-bottom:1px solid #e2e8f0;">Specialist Consultation Fee</td>
+                    <td style="padding:8px;border-bottom:1px solid #e2e8f0;text-align:right;">₹{int(inv.get('consultation_inr') or 0)}</td>
+                  </tr>
+                  {legacy_row}
+                  <tr style="background:#f8fafc;font-weight:bold;">
+                    <td style="padding:10px 8px;">Total Invoice Amount</td>
+                    <td style="padding:10px 8px;text-align:right;color:#0f172a;">₹{int(inv.get('total_inr') or 0)}</td>
+                  </tr>
+                </tbody>
+              </table>
+              <p><strong>Payment Receipt No:</strong> {html.escape(str(inv.get('receipt_number') or 'Pending Collection'))} &nbsp;|&nbsp;
+              <strong>Method:</strong> {html.escape(str(inv.get('payment_method') or 'pay_at_hospital'))}{' · Paid: ' + html.escape(str(inv['paid_at_ist'])) if inv.get('paid_at_ist') else ''}</p>
+              {rfd_block}
+            """
+            page = render_letterhead_html(f"Invoice {inv['invoice_number']}", body_html)
+            self._send_print_html(page)
+            return
+
+        if path == "/api/billing/refunds":
+            session = self._require_session(("billing", "admin"), forbidden_msg="Billing or Admin access required")
+            if not session:
+                return
+            rows = self.db.list_refunds()
+            self._send_json(200, {"refunds": rows, "count": len(rows)})
+            return
+
+        if path == "/api/billing/summary":
+            session = self._require_session(("billing", "admin"), forbidden_msg="Billing or Admin access required")
+            if not session:
+                return
+            month = (qs.get("month", [""])[0] or ist_today()[:7]).strip()
+            if not validate_month_str(month):
+                self._send_json(400, {"error": "Invalid month format. Expected YYYY-MM."})
+                return
+            report = self.db.get_monthly_billing_report(month)
+            self._send_json(200, {"summary": report["summary"], "row_count": len(report["rows"])})
+            return
+
+        if path == "/api/billing/export":
+            session = self._require_session(("billing", "admin"), forbidden_msg="Billing or Admin access required")
+            if not session:
+                return
+            month = (qs.get("month", [""])[0] or ist_today()[:7]).strip()
+            if not validate_month_str(month):
+                self._send_json(400, {"error": "Invalid month format. Expected YYYY-MM."})
+                return
+            report = self.db.get_monthly_billing_report(month)
+            buf = io.StringIO()
+            writer = csv.writer(buf, lineterminator="\n")
+            writer.writerow(
+                [
+                    "Appointment No",
+                    "Appointment Date",
+                    "Slot Time",
+                    "Consultation Mode",
+                    "Booked At (IST)",
+                    "Patient Name",
+                    "Mobile",
+                    "Department",
+                    "Doctor",
+                    "Appointment Status",
+                    "Fee (INR)",
+                    "Payment Method",
+                    "Payment Status",
+                    "Receipt No",
+                    "Paid At (IST)",
+                    "Collected By",
+                    "Invoice No",
+                    "Invoice Total (INR)",
+                    "Invoice Status",
+                    "Refund Code",
+                    "Refund Amount (INR)",
+                    "Refund Reason",
+                    "Refunded By",
+                    "Refunded At (IST)",
+                ]
+            )
+            for row in report["rows"]:
+                patient_name = f"{row.get('first_name', '')} {row.get('last_name', '')}".strip()
+                writer.writerow(
+                    [
+                        csv_safe_cell(row.get("appointment_number", "")),
+                        csv_safe_cell(row.get("appointment_date", "")),
+                        csv_safe_cell(row.get("slot_time", "")),
+                        csv_safe_cell(row.get("consultation_type", "")),
+                        csv_safe_cell(row.get("booked_at_ist", "")),
+                        csv_safe_cell(patient_name),
+                        csv_safe_cell(row.get("mobile", "")),
+                        csv_safe_cell(row.get("department", "")),
+                        csv_safe_cell(row.get("doctor_name", "")),
+                        csv_safe_cell(row.get("appointment_status", "")),
+                        int(row.get("fee_inr") or 0),
+                        csv_safe_cell(row.get("payment_method", "")),
+                        csv_safe_cell(row.get("payment_status", "")),
+                        csv_safe_cell(row.get("receipt_number", "")),
+                        csv_safe_cell(row.get("paid_at_ist", "")),
+                        csv_safe_cell(row.get("collected_by", "")),
+                        csv_safe_cell(row.get("invoice_number", "")),
+                        int(row.get("invoice_total_inr") or 0),
+                        csv_safe_cell(row.get("invoice_status", "")),
+                        csv_safe_cell(row.get("refund_code", "")),
+                        int(row.get("refund_amount_inr") or 0),
+                        csv_safe_cell(row.get("refund_reason", "")),
+                        csv_safe_cell(row.get("refunded_by", "")),
+                        csv_safe_cell(row.get("refunded_at_ist", "")),
+                    ]
+                )
+            csv_bytes = buf.getvalue().encode("utf-8")
+            self.db.log_audit(session["username"], f"BILLING_CSV_EXPORT:{month}", self._client_ip(), 200)
+            self.server.metrics.record(200)  # type: ignore[attr-defined]
+            self.send_response(200)
+            self.send_header("Content-Type", "text/csv; charset=utf-8")
+            self.send_header("Content-Disposition", f'attachment; filename="hospital_billing_{month}.csv"')
+            self.send_header("Content-Length", str(len(csv_bytes)))
+            self._apply_security_headers(is_api=True)
+            self.end_headers()
+            self.wfile.write(csv_bytes)
+            return
+
         if path == "/api/ipd/beds":
             session = self._require_session(
                 ("admin", "doctor", "nurse", "receptionist", "billing"),
@@ -1318,13 +1527,7 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
               <strong>Payment Status:</strong> {html.escape(str(rec.get('payment_status') or 'PENDING'))} ({html.escape(str(rec.get('method') or 'pay_at_hospital'))})</p>
             """
             page = render_letterhead_html(f"Receipt {rec.get('receipt_number') or rec['appointment_number']}", body_html)
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(page)))
-            self._apply_security_headers(is_api=False)
-            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, private")
-            self.end_headers()
-            self.wfile.write(page)
+            self._send_print_html(page)
             return
 
         # Printable Official Letterhead Prescription (Admin, Authoring Doctor, or Owning Patient ONLY)
@@ -1369,13 +1572,7 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
               <p><strong>Advice:</strong> {rx['advice'] or 'Follow up as needed'}</p>
             """
             page = render_letterhead_html(f"Prescription {rx['appointment_number']}", body_html)
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(page)))
-            self._apply_security_headers(is_api=False)
-            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, private")
-            self.end_headers()
-            self.wfile.write(page)
+            self._send_print_html(page)
             return
 
         if path == "/api/admin/metrics":
@@ -1733,10 +1930,13 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                         self.signer.revoke(jar["rmp_session"].value)
                 except Exception:
                     pass
+            clear_cookie = "rmp_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"
+            if self.cfg.secure_cookies:
+                clear_cookie += "; Secure"
             self._send_json(
                 200,
                 {"message": "Logged out"},
-                extra_headers={"Set-Cookie": "rmp_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"},
+                extra_headers={"Set-Cookie": clear_cookie},
             )
             return
 

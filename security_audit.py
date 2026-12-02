@@ -1970,7 +1970,7 @@ def run_audit() -> Dict[str, Any]:
             )
             portals_ok = (
                 "l.ip_address || l.client_ip" in adm_html
-                and "90 / 90 PASS" in adm_html
+                and "92 / 92 PASS" in adm_html
                 and 'rel="noopener noreferrer"' in stf_html
                 and "noopener,noreferrer" in stf_html
                 and '<link rel="icon"' in idx_html
@@ -2359,6 +2359,37 @@ def run_audit() -> Dict[str, Any]:
             st_vstart_after_cancel, _, _ = http_req(
                 port, "POST", f"/api/doctor/video/{vb_id}/start", headers={"Cookie": snehal_cookie, "X-CSRF-Token": snehal_csrf}
             )
+            vc2 = srv.db.create_appointment(
+                first_name="Video",
+                last_name="DoneCheck",
+                mobile="9812345671",
+                department="General Medicine — Dr. Snehal Patil",
+                doctor_username="dr_snehal",
+                message="Completed video revocation check",
+                appointment_date=future_wd,
+                consultation_type="video_call",
+            )
+            srv.db.create_payment_record(
+                appointment_id=int(vc2["id"]),
+                appointment_number=str(vc2["appointment_number"]),
+                doctor_username="dr_snehal",
+                method="online_razorpay",
+            )
+            srv.db.mark_payment_paid(appointment_id=int(vc2["id"]), collected_by="razorpay_verified")
+            http_req(port, "POST", f"/api/doctor/video/{vc2['id']}/start", headers={"Cookie": snehal_cookie, "X-CSRF-Token": snehal_csrf})
+            st_vcomplete, _, _ = http_req(
+                port,
+                "PATCH",
+                f"/api/staff/appointments/{vc2['id']}",
+                body={"status": "completed"},
+                headers={"Cookie": snehal_cookie, "X-CSRF-Token": snehal_csrf},
+            )
+            _, _, b_vchk4 = http_req(
+                port, "POST", "/api/appointments/check", body={"appointment_number": vc2["appointment_number"], "mobile": "9812345671"}
+            )
+            st_vstart_after_complete, _, _ = http_req(
+                port, "POST", f"/api/doctor/video/{vc2['id']}/start", headers={"Cookie": snehal_cookie, "X-CSRF-Token": snehal_csrf}
+            )
             record(
                 "Teleconsultation Video Room Security (Paid-Only, Doctor-Owned, Revoked)",
                 st_vid_cash == 400
@@ -2376,8 +2407,11 @@ def run_audit() -> Dict[str, Any]:
                 and revoked_ok
                 and st_vcancel == 200
                 and json.loads(b_vchk3 or "{}").get("appointment", {}).get("video_join_url") == ""
-                and st_vstart_after_cancel == 400,
-                f"cash_400={st_vid_cash}, unpaid_blk={st_vstart_unpaid}, cross={st_vcross}/{st_vrecp}, jitsi={got_jitsi}, end_rev={revoked_ok}, cancel_rev={st_vcancel}/{st_vstart_after_cancel}",
+                and st_vstart_after_cancel == 400
+                and st_vcomplete == 200
+                and json.loads(b_vchk4 or "{}").get("appointment", {}).get("video_join_url") == ""
+                and st_vstart_after_complete == 400,
+                f"cash_400={st_vid_cash}, unpaid_blk={st_vstart_unpaid}, cross={st_vcross}/{st_vrecp}, jitsi={got_jitsi}, end_rev={revoked_ok}, cancel_rev={st_vcancel}/{st_vstart_after_cancel}, complete_rev={st_vcomplete}/{st_vstart_after_complete}",
             )
 
             # 75. Installable PWA Manifest, Teleconsultation UI, /patient Redirect & Retired Artifacts Removed
@@ -2879,6 +2913,119 @@ def run_audit() -> Dict[str, Any]:
                 "Zero Pharmacy & Tailwind References in /api/public/info & Printable Letterheads",
                 clean_outputs90,
                 f"public_info_no_pharmacy={'pharmacy' not in pi90_json}, receipt={st_rc90}, rx={st_rx90}, clean={clean_outputs90}",
+            )
+
+            # 91. Printable Hospital Invoice RBAC, Letterhead Integrity & Zero Retired Branding
+            inv_p1_id = inv_data.get("id")
+            st_inv_other_cr, _, b_inv_other = http_req(
+                port,
+                "POST",
+                "/api/billing/invoices",
+                body={"appointment_id": appt1["id"], "pharmacy_inr": 0},
+                headers={"Cookie": billing_cookie, "X-CSRF-Token": billing_csrf},
+            )
+            inv_other_id = json.loads(b_inv_other or "{}").get("invoice", {}).get("id")
+            st_ip_unauth, _, _ = http_req(port, "GET", f"/api/billing/invoices/{inv_p1_id}/print")
+            st_ip_doc, _, _ = http_req(port, "GET", f"/api/billing/invoices/{inv_p1_id}/print", headers={"Cookie": rohan_cookie})
+            st_ip_cross, _, _ = http_req(port, "GET", f"/api/billing/invoices/{inv_other_id}/print", headers={"Cookie": p1_cookie})
+            st_ip_bad, _, _ = http_req(port, "GET", "/api/billing/invoices/notanid/print", headers={"Cookie": admin_cookie})
+            st_ip_miss, _, _ = http_req(port, "GET", "/api/billing/invoices/999999/print", headers={"Cookie": admin_cookie})
+            st_ip_own, _, b_ip_own = http_req(port, "GET", f"/api/billing/invoices/{inv_p1_id}/print", headers={"Cookie": p1_cookie})
+            st_ip_bil, h_ip_bil, b_ip_bil = http_req(port, "GET", f"/api/billing/invoices/{inv_p1_id}/print", headers={"Cookie": billing_cookie})
+            ip_clean = (
+                "Official Hospital Tax Invoice" in b_ip_own
+                and str(inv_data.get("invoice_number")) in b_ip_bil
+                and "no-store" in h_ip_bil.get("cache-control", "").lower()
+                and "Shiv Medical" not in (b_ip_own + b_ip_bil)
+                and "cdn.tailwindcss.com" not in (b_ip_own + b_ip_bil)
+            )
+            record(
+                "Printable Hospital Invoice RBAC & Zero Retired Branding",
+                (
+                    st_inv_other_cr == 201
+                    and st_ip_unauth == 401
+                    and st_ip_doc == 403
+                    and st_ip_cross == 403
+                    and st_ip_bad == 400
+                    and st_ip_miss == 404
+                    and st_ip_own == 200
+                    and st_ip_bil == 200
+                    and ip_clean
+                ),
+                f"unauth={st_ip_unauth}, doc={st_ip_doc}, cross_pat={st_ip_cross}, bad={st_ip_bad}, miss={st_ip_miss}, own={st_ip_own}, billing={st_ip_bil}, clean={ip_clean}",
+            )
+
+            # 92. Monthly CSV Accounting Export, Refunds/Summary RBAC & CSV Formula Injection Defense
+            inv_appt = srv.db.create_appointment(
+                first_name="Ledger",
+                last_name="FormulaCheck",
+                mobile="9811998877",
+                department="General Medicine & ICU",
+                doctor_username="dr_rohan",
+                message="Invoice export test",
+                appointment_date=future_wd,
+            )
+            srv.db.create_payment_record(
+                appointment_id=int(inv_appt["id"]),
+                appointment_number=str(inv_appt["appointment_number"]),
+                doctor_username="dr_rohan",
+                method="pay_at_hospital",
+            )
+            srv.db.mark_payment_paid(appointment_id=int(inv_appt["id"]), collected_by="billing_desk")
+            st_inj_rfd, _, _ = http_req(
+                port,
+                "POST",
+                "/api/billing/refunds",
+                body={"appointment_id": int(inv_appt["id"]), "reason": "=CMD|' /C calc'!A0"},
+                headers={"Cookie": billing_cookie, "X-CSRF-Token": billing_csrf},
+            )
+            from migrations import ist_today as _audit_ist_today
+            cur_month = _audit_ist_today()[:7]
+            st_sum_unauth, _, _ = http_req(port, "GET", f"/api/billing/summary?month={cur_month}")
+            st_exp_unauth, _, _ = http_req(port, "GET", f"/api/billing/export?month={cur_month}")
+            st_exp_rec, _, _ = http_req(port, "GET", f"/api/billing/export?month={cur_month}", headers={"Cookie": reception_cookie})
+            st_exp_doc, _, _ = http_req(port, "GET", f"/api/billing/export?month={cur_month}", headers={"Cookie": rohan_cookie})
+            st_exp_pat, _, _ = http_req(port, "GET", f"/api/billing/export?month={cur_month}", headers={"Cookie": p1_cookie})
+            st_rfd_rec, _, _ = http_req(port, "GET", "/api/billing/refunds", headers={"Cookie": reception_cookie})
+            st_exp_sqli, _, _ = http_req(port, "GET", "/api/billing/export?month=2026-11'%20OR%201=1--", headers={"Cookie": admin_cookie})
+            st_sum_ok, _, b_sum_ok = http_req(port, "GET", f"/api/billing/summary?month={cur_month}", headers={"Cookie": billing_cookie})
+            st_rfd_ok, _, b_rfd_list = http_req(port, "GET", "/api/billing/refunds", headers={"Cookie": billing_cookie})
+            st_exp_ok, h_exp_ok, b_exp_ok = http_req(port, "GET", f"/api/billing/export?month={cur_month}", headers={"Cookie": admin_cookie})
+            sum_json = json.loads(b_sum_ok or "{}").get("summary", {})
+            csv_safe_ok = (
+                "text/csv" in h_exp_ok.get("content-type", "").lower()
+                and f'filename="hospital_billing_{cur_month}.csv"' in h_exp_ok.get("content-disposition", "")
+                and h_exp_ok.get("x-content-type-options", "").lower() == "nosniff"
+                and "no-store" in h_exp_ok.get("cache-control", "").lower()
+                and "Appointment No,Appointment Date" in b_exp_ok
+                and "'=CMD|" in b_exp_ok
+                and "\n=CMD|" not in b_exp_ok
+                and ",=CMD|" not in b_exp_ok
+                and srv.db.list_refunds.__name__ == "list_refunds"
+                and "LIMIT" in db_src.split("def list_refunds", 1)[1].split("\n    def ", 1)[0].upper()
+                and "LIMIT" in db_src.split("def get_monthly_billing_report", 1)[1].split("\n    def ", 1)[0].upper()
+                and "/api/billing/export" in adm_html
+                and "/api/billing/export" in stf_html
+            )
+            record(
+                "Monthly CSV Accounting Export, Refunds RBAC & CSV Formula Defense",
+                (
+                    st_inj_rfd == 201
+                    and st_sum_unauth == 401
+                    and st_exp_unauth == 401
+                    and st_exp_rec == 403
+                    and st_exp_doc == 403
+                    and st_exp_pat == 403
+                    and st_rfd_rec == 403
+                    and st_exp_sqli == 400
+                    and st_sum_ok == 200
+                    and sum_json.get("month") == cur_month
+                    and st_rfd_ok == 200
+                    and len(json.loads(b_rfd_list or "{}").get("refunds", [])) >= 1
+                    and st_exp_ok == 200
+                    and csv_safe_ok
+                ),
+                f"unauth={st_sum_unauth}/{st_exp_unauth}, rbac={st_exp_rec}/{st_exp_doc}/{st_exp_pat}/{st_rfd_rec}, sqli={st_exp_sqli}, sum={st_sum_ok}, csv={st_exp_ok}, safe={csv_safe_ok}",
             )
 
             srv.rate_limiter._buckets.clear()

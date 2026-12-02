@@ -19,7 +19,7 @@ import sqlite3
 import struct
 import threading
 import time
-from migrations import ist_now_iso, ist_today, run_migrations
+from migrations import IST, ist_now_iso, ist_today, run_migrations
 from typing import Any, Dict, List, Optional, Tuple
 
 from datetime import datetime as _dt
@@ -533,7 +533,7 @@ class HospitalDB:
             and pay_st == "PAID"
             and room_active
             and bool(room_id)
-            and str(row["status"] or "").lower() != "cancelled"
+            and str(row["status"] or "").lower() not in ("cancelled", "completed")
         )
         return {
             "appointment_number": row["appointment_number"],
@@ -582,8 +582,8 @@ class HospitalDB:
                     return None, "FORBIDDEN"
                 if row["consultation_type"] != "video_call":
                     return None, "This appointment is an In-Person OPD visit, not a Video Consultation."
-                if str(row["status"] or "").lower() == "cancelled":
-                    return None, "Cannot start a video call for a cancelled appointment."
+                if str(row["status"] or "").lower() in ("cancelled", "completed"):
+                    return None, "Cannot update video call for a cancelled or completed appointment."
                 if active and str(row["payment_status"] or "").upper() != "PAID":
                     return None, "Online payment must be completed (PAID) before starting the video consultation."
                 room_id = str(row["video_room_id"] or "").strip()
@@ -736,7 +736,7 @@ class HospitalDB:
     ) -> bool:
         with self._booking_lock:
             with self._connect() as conn:
-                if new_status == "cancelled":
+                if new_status in ("cancelled", "completed"):
                     sql = "UPDATE appointments SET status = ?, video_room_active = 0 WHERE id = ?"
                 else:
                     sql = "UPDATE appointments SET status = ? WHERE id = ?"
@@ -1107,6 +1107,10 @@ class HospitalDB:
                     """,
                     (receipt_no, provider_payment_id, collected_by, now, row["id"]),
                 )
+                conn.execute(
+                    "UPDATE invoices SET status = 'PAID' WHERE appointment_id = ? AND status = 'UNPAID'",
+                    (row["appointment_id"],),
+                )
                 updated = conn.execute("SELECT * FROM payments WHERE id = ?", (row["id"],)).fetchone()
                 return dict(updated) if updated else None
 
@@ -1288,7 +1292,18 @@ class HospitalDB:
                     (appointment_id,),
                 ).fetchone()
                 lab_inr = int(lab_row["total"]) if lab_row else 0
-                total_inr = consult_fee + lab_inr + max(0, pharmacy_inr)
+                pay_row = conn.execute(
+                    "SELECT payment_status FROM payments WHERE appointment_id = ?",
+                    (appointment_id,),
+                ).fetchone()
+                pay_st = str(pay_row["payment_status"]).upper() if pay_row else "PENDING"
+                extra_charges = lab_inr + max(0, pharmacy_inr)
+                inv_status = (
+                    "REFUNDED"
+                    if pay_st == "REFUNDED"
+                    else ("PAID" if pay_st == "PAID" and extra_charges == 0 else "UNPAID")
+                )
+                total_inr = consult_fee + extra_charges
                 cnt = conn.execute(
                     "SELECT COUNT(*) AS cnt FROM invoices WHERE invoice_number LIKE ?",
                     (f"INV-{today_compact}-%",),
@@ -1299,9 +1314,9 @@ class HospitalDB:
                     """
                     INSERT INTO invoices
                     (invoice_number, appointment_id, patient_code, consultation_inr, lab_inr, pharmacy_inr, total_inr, status, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, 'UNPAID', ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
-                    (inv_no, appointment_id, appt["patient_code"] or "", consult_fee, lab_inr, max(0, pharmacy_inr), total_inr, now),
+                    (inv_no, appointment_id, appt["patient_code"] or "", consult_fee, lab_inr, max(0, pharmacy_inr), total_inr, inv_status, now),
                 )
                 return {
                     "id": cur.lastrowid,
@@ -1311,7 +1326,7 @@ class HospitalDB:
                     "lab_inr": lab_inr,
                     "pharmacy_inr": max(0, pharmacy_inr),
                     "total_inr": total_inr,
-                    "status": "UNPAID",
+                    "status": inv_status,
                 }
 
     def list_invoices(self, limit: int = 50) -> List[Dict[str, Any]]:
@@ -1319,15 +1334,220 @@ class HospitalDB:
             rows = conn.execute(
                 """
                 SELECT i.id, i.invoice_number, i.appointment_id, a.appointment_number,
-                       i.consultation_inr, i.lab_inr, i.pharmacy_inr, i.total_inr, i.status, i.created_at
+                       a.appointment_date, a.first_name, a.last_name, a.department,
+                       i.consultation_inr, i.lab_inr, i.pharmacy_inr, i.total_inr, i.status, i.created_at,
+                       COALESCE(p.payment_status, 'PENDING') AS payment_status,
+                       COALESCE(p.receipt_number, '') AS receipt_number,
+                       COALESCE(p.method, '') AS payment_method,
+                       COALESCE(r.refund_code, '') AS refund_code
                 FROM invoices i
                 JOIN appointments a ON a.id = i.appointment_id
+                LEFT JOIN payments p ON p.appointment_id = a.id
+                LEFT JOIN refunds r ON r.appointment_id = a.id
                 ORDER BY i.id DESC
                 LIMIT ?
                 """,
                 (limit,),
             ).fetchall()
             return [dict(r) for r in rows]
+
+    def get_invoice_detail(self, invoice_id: int) -> Optional[Dict[str, Any]]:
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT i.id, i.invoice_number, i.appointment_id, i.patient_code,
+                       i.consultation_inr, i.lab_inr, i.pharmacy_inr, i.total_inr,
+                       i.status, i.created_at,
+                       a.appointment_number, a.appointment_date, a.slot_time, a.consultation_type,
+                       a.first_name, a.last_name, a.mobile, a.department, a.doctor_username,
+                       a.status AS appointment_status,
+                       COALESCE(d.full_name, '') AS doctor_name,
+                       COALESCE(d.reg_no, '') AS doctor_reg_no,
+                       COALESCE(p.receipt_number, '') AS receipt_number,
+                       COALESCE(p.payment_status, 'PENDING') AS payment_status,
+                       COALESCE(p.method, '') AS payment_method,
+                       COALESCE(p.amount_inr, i.consultation_inr) AS payment_amount_inr,
+                       COALESCE(p.collected_by, '') AS collected_by,
+                       p.paid_at,
+                       COALESCE(r.refund_code, '') AS refund_code,
+                       COALESCE(r.amount_inr, 0) AS refund_amount_inr,
+                       COALESCE(r.reason, '') AS refund_reason,
+                       COALESCE(r.processed_by, '') AS refunded_by
+                FROM invoices i
+                JOIN appointments a ON a.id = i.appointment_id
+                LEFT JOIN doctors d ON d.username = a.doctor_username
+                LEFT JOIN payments p ON p.appointment_id = a.id
+                LEFT JOIN refunds r ON r.appointment_id = a.id
+                WHERE i.id = ?
+                """,
+                (invoice_id,),
+            ).fetchone()
+            if not row:
+                return None
+            out = dict(row)
+            out["created_at_ist"] = _dt.fromtimestamp(int(out["created_at"]), IST).strftime("%Y-%m-%d %H:%M IST")
+            out["paid_at_ist"] = (
+                _dt.fromtimestamp(int(out["paid_at"]), IST).strftime("%Y-%m-%d %H:%M IST")
+                if out.get("paid_at")
+                else ""
+            )
+            return out
+
+    def list_refunds(self, limit: int = 50) -> List[Dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT r.id, r.refund_code, r.payment_id, r.appointment_id, r.amount_inr,
+                       r.reason, r.status, r.processed_by, r.created_at,
+                       a.appointment_number, a.first_name, a.last_name, a.department
+                FROM refunds r
+                JOIN appointments a ON a.id = r.appointment_id
+                ORDER BY r.id DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_monthly_billing_report(self, month: str, limit: int = 2000) -> Dict[str, Any]:
+        """Compute monthly IST billing totals and accounting ledger rows (capped by LIMIT)."""
+        year, mon = map(int, month.split("-"))
+        start_dt = _dt(year, mon, 1, 0, 0, 0, tzinfo=IST)
+        end_dt = (
+            _dt(year + 1, 1, 1, 0, 0, 0, tzinfo=IST)
+            if mon == 12
+            else _dt(year, mon + 1, 1, 0, 0, 0, tzinfo=IST)
+        )
+        start_ts = int(start_dt.timestamp())
+        end_ts = int(end_dt.timestamp())
+        with self._connect() as conn:
+            appts_cnt = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM appointments WHERE created_at >= ? AND created_at < ?",
+                    (start_ts, end_ts),
+                ).fetchone()[0]
+            )
+            collected_row = conn.execute(
+                """
+                SELECT COALESCE(SUM(amount_inr), 0) AS total_paid,
+                       COALESCE(SUM(CASE WHEN method = 'online_razorpay' THEN amount_inr ELSE 0 END), 0) AS online_paid,
+                       COALESCE(SUM(CASE WHEN method = 'pay_at_hospital' THEN amount_inr ELSE 0 END), 0) AS cash_paid
+                FROM payments
+                WHERE payment_status = 'PAID'
+                  AND COALESCE(paid_at, created_at) >= ?
+                  AND COALESCE(paid_at, created_at) < ?
+                """,
+                (start_ts, end_ts),
+            ).fetchone()
+            pending_inr = int(
+                conn.execute(
+                    """
+                    SELECT COALESCE(SUM(p.amount_inr), 0)
+                    FROM payments p
+                    JOIN appointments a ON a.id = p.appointment_id
+                    WHERE p.payment_status = 'PENDING'
+                      AND a.status != 'cancelled'
+                      AND p.created_at >= ?
+                      AND p.created_at < ?
+                    """,
+                    (start_ts, end_ts),
+                ).fetchone()[0]
+            )
+            rfd_row = conn.execute(
+                """
+                SELECT COUNT(*) AS cnt, COALESCE(SUM(amount_inr), 0) AS total_rfd
+                FROM refunds
+                WHERE created_at >= ? AND created_at < ?
+                """,
+                (start_ts, end_ts),
+            ).fetchone()
+            inv_row = conn.execute(
+                """
+                SELECT COUNT(*) AS cnt, COALESCE(SUM(total_inr), 0) AS total_inv
+                FROM invoices
+                WHERE created_at >= ? AND created_at < ?
+                """,
+                (start_ts, end_ts),
+            ).fetchone()
+            collected_inr = int(collected_row["total_paid"]) if collected_row else 0
+            online_inr = int(collected_row["online_paid"]) if collected_row else 0
+            cash_inr = int(collected_row["cash_paid"]) if collected_row else 0
+            refunds_cnt = int(rfd_row["cnt"]) if rfd_row else 0
+            refunded_inr = int(rfd_row["total_rfd"]) if rfd_row else 0
+            invoices_cnt = int(inv_row["cnt"]) if inv_row else 0
+            invoices_total_inr = int(inv_row["total_inv"]) if inv_row else 0
+
+            raw_rows = conn.execute(
+                """
+                SELECT a.id AS appointment_id, a.appointment_number, a.appointment_date,
+                       COALESCE(a.slot_time, '') AS slot_time,
+                       COALESCE(a.consultation_type, 'in_person') AS consultation_type,
+                       a.first_name, a.last_name, a.mobile, a.department, a.doctor_username,
+                       a.status AS appointment_status, a.created_at AS booked_at,
+                       COALESCE(d.full_name, a.doctor_username) AS doctor_name,
+                       COALESCE(p.receipt_number, '') AS receipt_number,
+                       COALESCE(p.amount_inr, 0) AS fee_inr,
+                       COALESCE(p.method, '') AS payment_method,
+                       COALESCE(p.payment_status, 'PENDING') AS payment_status,
+                       COALESCE(p.collected_by, '') AS collected_by,
+                       p.paid_at,
+                       COALESCE((SELECT i.invoice_number FROM invoices i WHERE i.appointment_id = a.id ORDER BY i.id DESC LIMIT 1), '') AS invoice_number,
+                       COALESCE((SELECT i.total_inr FROM invoices i WHERE i.appointment_id = a.id ORDER BY i.id DESC LIMIT 1), 0) AS invoice_total_inr,
+                       COALESCE((SELECT i.status FROM invoices i WHERE i.appointment_id = a.id ORDER BY i.id DESC LIMIT 1), '') AS invoice_status,
+                       COALESCE(r.refund_code, '') AS refund_code,
+                       COALESCE(r.amount_inr, 0) AS refund_amount_inr,
+                       COALESCE(r.reason, '') AS refund_reason,
+                       COALESCE(r.processed_by, '') AS refunded_by,
+                       r.created_at AS refunded_at
+                FROM appointments a
+                LEFT JOIN doctors d ON d.username = a.doctor_username
+                LEFT JOIN payments p ON p.appointment_id = a.id
+                LEFT JOIN refunds r ON r.appointment_id = a.id
+                WHERE (a.created_at >= ? AND a.created_at < ?)
+                   OR (p.paid_at >= ? AND p.paid_at < ?)
+                   OR (r.created_at >= ? AND r.created_at < ?)
+                   OR EXISTS (
+                       SELECT 1 FROM invoices i2
+                       WHERE i2.appointment_id = a.id AND i2.created_at >= ? AND i2.created_at < ?
+                   )
+                ORDER BY a.id ASC
+                LIMIT ?
+                """,
+                (start_ts, end_ts, start_ts, end_ts, start_ts, end_ts, start_ts, end_ts, limit),
+            ).fetchall()
+
+            ledger_rows: List[Dict[str, Any]] = []
+            for row in raw_rows:
+                rec = dict(row)
+                rec["booked_at_ist"] = _dt.fromtimestamp(int(rec["booked_at"]), IST).strftime("%Y-%m-%d %H:%M IST")
+                rec["paid_at_ist"] = (
+                    _dt.fromtimestamp(int(rec["paid_at"]), IST).strftime("%Y-%m-%d %H:%M IST")
+                    if rec.get("paid_at")
+                    else ""
+                )
+                rec["refunded_at_ist"] = (
+                    _dt.fromtimestamp(int(rec["refunded_at"]), IST).strftime("%Y-%m-%d %H:%M IST")
+                    if rec.get("refunded_at")
+                    else ""
+                )
+                ledger_rows.append(rec)
+
+            return {
+                "summary": {
+                    "month": month,
+                    "appointments_count": appts_cnt,
+                    "invoices_count": invoices_cnt,
+                    "invoices_total_inr": invoices_total_inr,
+                    "refunds_count": refunds_cnt,
+                    "collected_inr": collected_inr,
+                    "online_collected_inr": online_inr,
+                    "cash_collected_inr": cash_inr,
+                    "pending_inr": pending_inr,
+                    "refunded_inr": refunded_inr,
+                    "net_collected_inr": collected_inr - refunded_inr,
+                },
+                "rows": ledger_rows,
+            }
 
     def get_admin_overview(self) -> Dict[str, Any]:
         today = ist_today()
@@ -1555,6 +1775,10 @@ class HospitalDB:
                 conn.execute(
                     "UPDATE payments SET payment_status = 'REFUNDED' WHERE id = ?",
                     (pay["id"],),
+                )
+                conn.execute(
+                    "UPDATE invoices SET status = 'REFUNDED' WHERE appointment_id = ?",
+                    (appointment_id,),
                 )
                 cur = conn.execute(
                     """

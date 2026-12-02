@@ -743,7 +743,7 @@
             </div>
             <div class="kpi">
               <div class="kpi-k">Security Audit Suite</div>
-              <div class="kpi-v green">90 / 90 PASS</div>
+              <div class="kpi-v green">92 / 92 PASS</div>
               <div class="kpi-sub" id="kpi-health-sub">All security checks verified</div>
             </div>
           </div>
@@ -787,6 +787,41 @@
                   <span id="m-wa" class="badge b-amber">Checking</span>
                 </div>
               </div>
+            </div>
+          </div>
+
+          <div class="panel" style="margin-top:20px">
+            <div class="panel-head">
+              <div>
+                <h2 class="panel-title">Monthly Accounting Ledger &amp; Printable Invoices</h2>
+                <div class="panel-sub">IST monthly revenue tally, refunds, formula-safe CA CSV export &amp; printable tax invoices</div>
+              </div>
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                <input type="month" id="adm-export-month" aria-label="Accounting Month"
+                  style="padding:7px 10px;border:1px solid #cbd5e1;border-radius:9px;font-size:12.5px;background:#fff;color:#0f172a" />
+                <button type="button" id="adm-export-csv-btn" class="btn-gold">Download Monthly CSV</button>
+              </div>
+            </div>
+            <div class="panel-body">
+              <div class="kpi-grid" style="margin-bottom:14px">
+                <div class="kpi">
+                  <div class="kpi-k">Collected (Month)</div>
+                  <div class="kpi-v green" id="adm-bill-collected">&#8377;0</div>
+                </div>
+                <div class="kpi">
+                  <div class="kpi-k">Pending (Month)</div>
+                  <div class="kpi-v" id="adm-bill-pending" style="color:#b45309">&#8377;0</div>
+                </div>
+                <div class="kpi">
+                  <div class="kpi-k">Refunded (Month)</div>
+                  <div class="kpi-v" id="adm-bill-refunded" style="color:#b91c1c">&#8377;0</div>
+                </div>
+                <div class="kpi">
+                  <div class="kpi-k">Net Revenue</div>
+                  <div class="kpi-v teal" id="adm-bill-net">&#8377;0</div>
+                </div>
+              </div>
+              <div id="adm-invoices-list" style="display:flex;flex-direction:column;gap:8px;font-size:12.5px"></div>
             </div>
           </div>
         </section>
@@ -1108,6 +1143,7 @@
         box.appendChild(el);
         setTimeout(function () { el.remove(); }, 3500);
       }
+      function netErr() { toast('Network or server error. Please try again.', 'red'); }
 
       var sidebar = document.getElementById('sidebar');
       var backdrop = document.getElementById('sb-backdrop');
@@ -1209,7 +1245,7 @@
             }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (res) {
               if (res.ok) { toast('MFA cleared for ' + uname); loadUsers(); }
               else toast(res.d.error || 'MFA reset failed', 'red');
-            });
+            }).catch(netErr);
           });
         });
 
@@ -1225,7 +1261,7 @@
             }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (res) {
               if (res.ok) { if (inp) inp.value = ''; toast('Updated login password for ' + uname + '!'); }
               else toast(res.d.error || 'Reset failed', 'red');
-            });
+            }).catch(netErr);
           });
         });
 
@@ -1239,7 +1275,7 @@
             }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (res) {
               if (res.ok) { toast(uname + (nextActive ? ' enabled.' : ' disabled.')); loadUsers(); }
               else toast(res.d.error || 'Status update failed', 'red');
-            });
+            }).catch(netErr);
           });
         });
       }
@@ -1267,7 +1303,7 @@
           var isVid = a.consultation_type === 'video_call';
           var modeBadge = isVid ? (' <span class="badge ' + (a.video_room_active ? 'b-teal' : 'b-amber') + '">' + (a.video_room_active ? 'VIDEO LIVE' : 'VIDEO CALL') + '</span>') : '';
           var paySt = String(a.payment_status || 'PENDING').toUpperCase();
-          return '<tr><td><strong>' + esc(a.appointment_number) + '</strong>' + modeBadge + '</td><td>' + esc((a.first_name || '') + ' ' + (a.last_name || '')) + '</td><td>' + esc(a.department) + '</td><td>' + esc(a.appointment_date) + (a.slot_time ? ' ' + esc(a.slot_time) : '') + '</td><td><span class="badge ' + cls + '">' + esc(s) + '</span> <span style="font-size:11px;font-family:monospace">' + esc(paySt) + ' &#8377;' + esc(a.amount_inr || 0) + '</span></td></tr>';
+          return '<tr><td><strong>' + esc(a.appointment_number) + '</strong>' + modeBadge + '</td><td>' + esc((a.first_name || '') + ' ' + (a.last_name || '')) + '</td><td>' + esc(a.department) + '</td><td>' + esc(a.appointment_date) + (a.slot_time ? ' ' + esc(a.slot_time) : '') + '</td><td><span class="badge ' + cls + '">' + esc(s) + '</span> <span style="font-size:11px;font-family:monospace">' + esc(paySt) + ' &#8377;' + esc(a.amount_inr || 0) + '</span> <a class="btn-out" style="margin-left:4px" href="/api/receipts/' + encodeURIComponent(a.id) + '/print" target="_blank" rel="noopener noreferrer">Receipt</a></td></tr>';
         }).join('');
       }
       var searchTimer = null;
@@ -1323,7 +1359,7 @@
             }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (res) {
               if (res.ok) { toast('Privacy request marked ' + nextSt); loadAll(); }
               else toast(res.d.error || 'Update failed', 'red');
-            });
+            }).catch(netErr);
           });
         });
       }
@@ -1340,8 +1376,12 @@
       }
 
       function loadAll() {
-        fetch('/api/auth/me').then(function (r) { return r.ok ? r.json() : null; }).then(function (me) {
+        fetch('/api/auth/me').then(function (r) {
+          if (r.status === 401 || r.status === 403) { location.href = '/staff'; return null; }
+          return r.ok ? r.json() : null;
+        }).then(function (me) {
           if (me && me.username) {
+            if (me.role !== 'admin') { location.href = '/staff'; return; }
             csrfToken = me.csrf_token || '';
             document.getElementById('admin-user-pill').textContent = (me.username || 'ADMIN').toUpperCase();
             syncAdminMfaBadge(!!me.totp_enabled);
@@ -1363,7 +1403,10 @@
           if (o.date_ist) {
             var hd = document.getElementById('hol-date');
             if (hd && !hd.value) { hd.min = o.date_ist; hd.value = o.date_ist; }
+            var am = document.getElementById('adm-export-month');
+            if (am && !am.value) am.value = o.date_ist.slice(0, 7);
           }
+          loadAdminBilling();
         }).catch(function () { });
 
         fetch('/api/admin/metrics').then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
@@ -1469,7 +1512,7 @@
           } else {
             toast((res.d && res.d.error) || 'Verification failed', 'red');
           }
-        });
+        }).catch(netErr);
       }
 
       document.getElementById('admin-verify-backup-btn').addEventListener('click', function () { verifyBackupFile(''); });
@@ -1480,7 +1523,7 @@
           .then(function (res) {
             if (res.ok && res.d.backup) { toast('Verified WAL backup created (SHA-256: ' + String(res.d.backup.sha256 || '').slice(0, 12) + '...)'); loadAll(); }
             else toast(res.d.error || 'Backup failed', 'red');
-          });
+          }).catch(netErr);
       });
 
       document.getElementById('adm-mfa-setup-btn').addEventListener('click', function () {
@@ -1492,7 +1535,7 @@
             document.getElementById('adm-mfa-uri').textContent = res.d.otpauth_uri || '';
             document.getElementById('adm-mfa-setup-box').classList.remove('hidden');
             toast('Add key to Authenticator app and confirm below.');
-          });
+          }).catch(netErr);
       });
 
       document.getElementById('adm-mfa-form').addEventListener('submit', function (e) {
@@ -1512,7 +1555,7 @@
             loadUsers();
             toast(res.d.message || 'MFA updated!');
           } else toast(res.d.error || 'MFA update failed', 'red');
-        });
+        }).catch(netErr);
       });
 
       document.getElementById('admin-create-user-form').addEventListener('submit', function (e) {
@@ -1530,7 +1573,7 @@
         }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (res) {
           if (res.ok) { form.reset(); toast('Created account with individual login password!'); loadUsers(); }
           else toast(res.d.error || 'Could not create user', 'red');
-        });
+        }).catch(netErr);
       });
 
       document.getElementById('admin-holiday-form').addEventListener('submit', function (e) {
@@ -1545,7 +1588,7 @@
         }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (res) {
           if (res.ok) { document.getElementById('hol-reason').value = ''; toast('Doctor holiday blocked!'); loadAll(); }
           else toast(res.d.error || 'Failed to block holiday', 'red');
-        });
+        }).catch(netErr);
       });
 
       document.getElementById('admin-change-pw-form').addEventListener('submit', function (e) {
@@ -1561,7 +1604,44 @@
         }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (res) {
           if (res.ok) { if (res.d && res.d.csrf_token) csrfToken = res.d.csrf_token; form.reset(); toast('Admin password rotated!'); }
           else toast(res.d.error || 'Password change failed', 'red');
-        });
+        }).catch(netErr);
+      });
+
+      function loadAdminBilling() {
+        var mEl = document.getElementById('adm-export-month');
+        var m = (mEl && mEl.value) ? mEl.value : '';
+        fetch('/api/billing/summary' + (m ? ('?month=' + encodeURIComponent(m)) : ''))
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (d) {
+            if (!d || !d.summary) return;
+            var s = d.summary;
+            if (mEl && !mEl.value && s.month) mEl.value = s.month;
+            document.getElementById('adm-bill-collected').textContent = '\u20B9' + (s.collected_inr || 0);
+            document.getElementById('adm-bill-pending').textContent = '\u20B9' + (s.pending_inr || 0);
+            document.getElementById('adm-bill-refunded').textContent = '\u20B9' + (s.refunded_inr || 0);
+            document.getElementById('adm-bill-net').textContent = '\u20B9' + (s.net_collected_inr || 0);
+          }).catch(function () { });
+        fetch('/api/billing/invoices')
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (d) {
+            var list = document.getElementById('adm-invoices-list');
+            if (!list) return;
+            var invs = (d && d.invoices) || [];
+            list.innerHTML = invs.length ? invs.slice(0, 10).map(function (i) {
+              var st = String(i.refund_code ? 'REFUNDED' : (i.payment_status === 'PAID' || i.status === 'PAID' ? 'PAID' : 'UNPAID'));
+              var cls = st === 'PAID' ? 'b-green' : (st === 'REFUNDED' ? 'b-amber' : 'b-red');
+              return '<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;padding:9px 12px;border-radius:10px;background:#f8fafc;border:1px solid #e2e8f0">' +
+                '<div><strong>' + esc(i.invoice_number) + '</strong> \u00b7 ' + esc(i.appointment_number) + ' \u00b7 ' + esc(((i.first_name || '') + ' ' + (i.last_name || '')).trim()) + ' <span style="color:#047857;font-weight:800">&#8377;' + esc(i.total_inr || 0) + '</span></div>' +
+                '<div style="display:flex;align-items:center;gap:6px"><span class="badge ' + cls + '">' + esc(st) + '</span>' +
+                '<a class="btn-out" style="text-decoration:none" href="/api/billing/invoices/' + encodeURIComponent(i.id) + '/print" target="_blank" rel="noopener noreferrer">Print Invoice</a></div></div>';
+            }).join('') : '<div class="empty">No hospital invoices generated yet.</div>';
+          }).catch(function () { });
+      }
+      document.getElementById('adm-export-month').addEventListener('change', loadAdminBilling);
+      document.getElementById('adm-export-csv-btn').addEventListener('click', function () {
+        var m = (document.getElementById('adm-export-month').value || '').trim();
+        window.location.assign('/api/billing/export' + (m ? ('?month=' + encodeURIComponent(m)) : ''));
+        toast('Downloading monthly CSV' + (m ? (' (' + m + ')') : '') + '...');
       });
 
       document.getElementById('admin-logout-btn').addEventListener('click', function () {

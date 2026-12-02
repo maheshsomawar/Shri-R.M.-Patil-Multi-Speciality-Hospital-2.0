@@ -866,7 +866,7 @@
         <div class="fld">
           <label for="staff-user">Staff Username</label>
           <input type="text" id="staff-user" class="inp" required
-            placeholder="e.g. dr_rohan, reception, billing, nurse, admin" autocomplete="username" />
+            placeholder="e.g. dr_rohan, reception, billing_desk, nurse, admin" autocomplete="username" />
         </div>
         <div class="fld">
           <label for="staff-pass">Password</label>
@@ -1161,6 +1161,37 @@
                 </div>
               </div>
               <div class="panel-body">
+                <div id="bill-accounting-bar" class="hidden"
+                  style="padding:14px;border:1px solid #cbd5e1;border-radius:14px;background:#f8fafc;margin-bottom:16px">
+                  <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px">
+                    <div>
+                      <div style="font-size:13px;font-weight:800;color:#0f172a">Monthly Accounting Tally &amp; CSV Export</div>
+                      <div style="font-size:11.5px;color:#475569">IST monthly revenue, pending collections, refunds &amp; formula-safe CA ledger export</div>
+                    </div>
+                    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                      <input type="month" id="bill-export-month" class="inp" style="width:auto" aria-label="Billing Export Month" />
+                      <button type="button" id="bill-export-csv-btn" class="btn-teal">Download CSV</button>
+                    </div>
+                  </div>
+                  <div class="kpi-grid">
+                    <div class="kpi">
+                      <div class="kpi-k">Collected (Month)</div>
+                      <div class="kpi-v green" id="bill-kpi-collected">&#8377;0</div>
+                    </div>
+                    <div class="kpi">
+                      <div class="kpi-k">Pending (Month)</div>
+                      <div class="kpi-v amber" id="bill-kpi-pending">&#8377;0</div>
+                    </div>
+                    <div class="kpi">
+                      <div class="kpi-k">Refunded (Month)</div>
+                      <div class="kpi-v red" id="bill-kpi-refunded">&#8377;0</div>
+                    </div>
+                    <div class="kpi">
+                      <div class="kpi-k">Net Collection</div>
+                      <div class="kpi-v teal" id="bill-kpi-net">&#8377;0</div>
+                    </div>
+                  </div>
+                </div>
                 <div class="grid-2" style="margin-bottom:18px">
                   <form id="bill-inv-form"
                     style="padding:14px;border:1px solid #e2e8f0;border-radius:14px;background:#f8fafc">
@@ -1184,6 +1215,10 @@
                   </form>
                 </div>
                 <div id="billing-invoices-list" style="display:flex;flex-direction:column;gap:8px;font-size:13px"></div>
+                <div id="billing-refunds-wrap" class="hidden" style="margin-top:16px">
+                  <div style="font-size:12.5px;font-weight:800;color:#b45309;margin-bottom:8px">Recent Processed Refunds (RFD-...)</div>
+                  <div id="billing-refunds-list" style="display:flex;flex-direction:column;gap:8px;font-size:13px"></div>
+                </div>
               </div>
             </div>
           </section>
@@ -1388,6 +1423,7 @@
         box.appendChild(el);
         setTimeout(function () { el.remove(); }, 3600);
       }
+      function netErr() { toast('Network or server error. Please try again.', 'red'); }
 
       var loginCard = document.getElementById('portal-login-card');
       var dashWrap = document.getElementById('portal-dashboard');
@@ -1407,6 +1443,12 @@
         var showForgot = ff.classList.contains('hidden');
         lf.classList.toggle('hidden', showForgot);
         ff.classList.toggle('hidden', !showForgot);
+        if (!showForgot) {
+          ff.reset();
+          document.getElementById('reset-step').classList.add('hidden');
+          document.getElementById('forgot-msg').classList.add('hidden');
+          document.getElementById('forgot-err').classList.add('hidden');
+        }
         this.textContent = showForgot ? 'Back to Sign In' : 'Forgot Password?';
       });
 
@@ -1429,7 +1471,7 @@
               err.textContent = res.d.error || 'Could not initiate reset.';
               err.classList.remove('hidden');
             }
-          });
+          }).catch(function () { err.textContent = 'Unable to reach server.'; err.classList.remove('hidden'); });
       });
 
       document.getElementById('confirm-reset-btn').addEventListener('click', function () {
@@ -1444,9 +1486,17 @@
             new_password: document.getElementById('fp-newpass').value
           })
         }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (res) {
-          if (res.ok) { msg.textContent = 'Password reset! Sign in now with your new password.'; msg.classList.remove('hidden'); }
-          else { err.textContent = res.d.error || 'Invalid or expired OTP.'; err.classList.remove('hidden'); }
-        });
+          if (res.ok) {
+            document.getElementById('fp-otp').value = '';
+            document.getElementById('fp-newpass').value = '';
+            document.getElementById('reset-step').classList.add('hidden');
+            msg.textContent = 'Password reset! Sign in now with your new password.';
+            msg.classList.remove('hidden');
+          } else {
+            err.textContent = res.d.error || 'Invalid or expired OTP.';
+            err.classList.remove('hidden');
+          }
+        }).catch(function () { err.textContent = 'Unable to reach server.'; err.classList.remove('hidden'); });
       });
 
       document.getElementById('staff-login-form').addEventListener('submit', function (e) {
@@ -1563,11 +1613,21 @@
             btns += ' <button type="button" class="btn-out sms-btn" data-id="' + esc(a.id) + '">SMS / WA</button>';
             if (role === 'doctor') btns += ' <button type="button" class="btn-gold rx-jump-btn" data-id="' + esc(a.id) + '">Rx</button>';
             if (s !== 'cancelled' && s !== 'completed') {
+              btns += ' <button type="button" class="btn-teal complete-appt-btn" data-id="' + esc(a.id) + '" data-no="' + esc(a.appointment_number) + '">Complete</button>';
               btns += ' <button type="button" class="btn-red cancel-appt-btn" data-id="' + esc(a.id) + '" data-no="' + esc(a.appointment_number) + '">Cancel</button>';
             }
           }
           return '<tr><td><strong>' + esc(a.appointment_number) + '</strong>' + vidBadge + '</td><td>' + esc((a.first_name || '') + ' ' + (a.last_name || '')) + '<div style="font-size:11px;color:#64748b">+91 ' + esc(a.mobile) + '</div></td><td>' + esc(a.department) + '</td><td>' + esc(a.appointment_date) + (a.slot_time ? ' ' + esc(a.slot_time) : '') + '</td><td><span class="badge ' + cls + '">' + esc(s) + '</span> <span style="font-size:11px;font-family:monospace">' + esc(paySt) + ' &#8377;' + esc(a.amount_inr || 0) + '</span></td><td><div style="display:flex;flex-wrap:wrap;gap:5px">' + btns + '</div></td></tr>';
         }).join('');
+
+        function updateApptStatus(id, nextStatus, okMsg) {
+          fetch('/api/staff/appointments/' + encodeURIComponent(id), {
+            method: 'PATCH', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken }, body: JSON.stringify({ status: nextStatus })
+          }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (res) {
+            if (res.ok) { toast(okMsg); loadRoleData(); }
+            else toast((res.d && res.d.error) || 'Update failed', 'red');
+          }).catch(netErr);
+        }
 
         tbody.querySelectorAll('.start-video-btn').forEach(function (btn) {
           btn.addEventListener('click', function () {
@@ -1582,7 +1642,7 @@
               } else {
                 toast((res.d && res.d.error) || 'Online payment must be PAID before starting.', 'red');
               }
-            });
+            }).catch(netErr);
           });
         });
 
@@ -1594,7 +1654,7 @@
             }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (res) {
               if (res.ok) { toast('Video consultation room ended & link revoked.'); loadRoleData(); }
               else toast((res.d && res.d.error) || 'Could not end video room', 'red');
-            });
+            }).catch(netErr);
           });
         });
 
@@ -1605,7 +1665,7 @@
             }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (res) {
               if (res.ok) { toast('Payment collected! Receipt: ' + (res.d.payment && res.d.payment.receipt_number)); loadRoleData(); }
               else toast(res.d.error || 'Collection failed', 'red');
-            });
+            }).catch(netErr);
           });
         });
 
@@ -1630,14 +1690,20 @@
           });
         });
 
+        tbody.querySelectorAll('.complete-appt-btn').forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            var id = btn.getAttribute('data-id');
+            var no = btn.getAttribute('data-no');
+            updateApptStatus(id, 'completed', 'Completed ' + no);
+          });
+        });
+
         tbody.querySelectorAll('.cancel-appt-btn').forEach(function (btn) {
           btn.addEventListener('click', function () {
             var id = btn.getAttribute('data-id');
             var no = btn.getAttribute('data-no');
             askConfirm('Cancel Appointment ' + no + '?', 'This cancels the appointment and immediately releases the OPD time slot.', function () {
-              fetch('/api/staff/appointments/' + encodeURIComponent(id), {
-                method: 'PATCH', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken }, body: JSON.stringify({ status: 'cancelled' })
-              }).then(function () { toast('Cancelled ' + no); loadRoleData(); });
+              updateApptStatus(id, 'cancelled', 'Cancelled ' + no);
             });
           });
         });
@@ -1676,7 +1742,7 @@
           document.getElementById('notify-modal').classList.add('hidden');
           if (res.ok) toast('Patient notification dispatched (' + ch.toUpperCase() + ')!');
           else toast(res.d.error || 'Notification failed', 'red');
-        });
+        }).catch(netErr);
       });
 
       function loadRoleData() {
@@ -1695,11 +1761,15 @@
             if (!d) return;
             allAppts = d.appointments || [];
             renderAppts();
-            var opts = allAppts.length
+            var activeAppts = allAppts.filter(function (a) { return String(a.status || '').toLowerCase() !== 'cancelled'; });
+            var rxOpts = activeAppts.length
+              ? activeAppts.map(function (a) { return '<option value="' + esc(a.id) + '">' + esc(a.appointment_number) + ' — ' + esc((a.first_name || '') + ' ' + (a.last_name || '')) + ' (' + esc(a.payment_status || 'PENDING') + ')</option>'; }).join('')
+              : '<option value="">No active appointments</option>';
+            var billOpts = allAppts.length
               ? allAppts.map(function (a) { return '<option value="' + esc(a.id) + '">' + esc(a.appointment_number) + ' — ' + esc((a.first_name || '') + ' ' + (a.last_name || '')) + ' (' + esc(a.payment_status || 'PENDING') + ')</option>'; }).join('')
               : '<option value="">No appointments available</option>';
-            document.getElementById('rx-appt-id').innerHTML = opts;
-            document.getElementById('bill-inv-appt').innerHTML = opts;
+            document.getElementById('rx-appt-id').innerHTML = rxOpts;
+            document.getElementById('bill-inv-appt').innerHTML = billOpts;
             var paid = allAppts.filter(function (a) { return a.payment_status === 'PAID'; });
             document.getElementById('bill-rfd-appt').innerHTML = paid.length
               ? paid.map(function (a) { return '<option value="' + esc(a.id) + '">' + esc(a.appointment_number) + ' — &#8377;' + esc(a.amount_inr || 0) + '</option>'; }).join('')
@@ -1708,15 +1778,32 @@
         }
 
         if (['billing', 'receptionist', 'admin'].indexOf(role) !== -1) {
-          document.getElementById('bill-rfd-form').classList.toggle('hidden', !(role === 'billing' || role === 'admin'));
+          var isBillOps = (role === 'billing' || role === 'admin');
+          document.getElementById('bill-rfd-form').classList.toggle('hidden', !isBillOps);
+          document.getElementById('bill-accounting-bar').classList.toggle('hidden', !isBillOps);
+          document.getElementById('billing-refunds-wrap').classList.toggle('hidden', !isBillOps);
           fetch('/api/billing/invoices').then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
             var invs = (d && d.invoices) || [];
             document.getElementById('billing-invoices-list').innerHTML = invs.length
-              ? invs.slice(0, 15).map(function (i) {
-                return '<div class="row-card"><strong>' + esc(i.invoice_number) + ' \u00b7 ' + esc(i.appointment_number) + '</strong><span>Consult &#8377;' + esc(i.consultation_inr || 0) + ' \u00b7 Total <strong style="color:#047857">&#8377;' + esc(i.total_inr || 0) + '</strong></span></div>';
+              ? invs.slice(0, 20).map(function (i) {
+                var invSt = String(i.refund_code ? 'REFUNDED' : (i.payment_status === 'PAID' || i.status === 'PAID' ? 'PAID' : 'UNPAID'));
+                var stCls = invSt === 'PAID' ? 'b-green' : (invSt === 'REFUNDED' ? 'b-amber' : 'b-red');
+                var patientLabel = ((i.first_name || '') + ' ' + (i.last_name || '')).trim();
+                return '<div class="row-card"><div><strong>' + esc(i.invoice_number) + ' \u00b7 ' + esc(i.appointment_number) + '</strong>' + (patientLabel ? ' \u00b7 ' + esc(patientLabel) : '') + '<div style="font-size:11.5px;color:#64748b">Consult &#8377;' + esc(i.consultation_inr || 0) + ' \u00b7 Total <strong style="color:#047857">&#8377;' + esc(i.total_inr || 0) + '</strong></div></div><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span class="badge ' + stCls + '">' + esc(invSt) + '</span><a class="btn-out" href="/api/billing/invoices/' + encodeURIComponent(i.id) + '/print" target="_blank" rel="noopener noreferrer">Print Invoice</a></div></div>';
               }).join('')
               : '<div class="empty">No hospital invoices generated yet.</div>';
           }).catch(function () { });
+          if (isBillOps) {
+            loadBillingSummary();
+            fetch('/api/billing/refunds').then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+              var rfds = (d && d.refunds) || [];
+              document.getElementById('billing-refunds-list').innerHTML = rfds.length
+                ? rfds.slice(0, 15).map(function (r) {
+                  return '<div class="row-card"><span><strong>' + esc(r.refund_code) + '</strong> \u00b7 ' + esc(r.appointment_number) + ' \u00b7 ' + esc(r.reason) + '</span><span class="badge b-amber">-&#8377;' + esc(r.amount_inr || 0) + ' (' + esc(r.processed_by) + ')</span></div>';
+                }).join('')
+                : '<div class="empty">No refunds processed yet.</div>';
+            }).catch(function () { });
+          }
         }
 
         if (['admin', 'doctor', 'nurse'].indexOf(role) !== -1) {
@@ -1781,7 +1868,7 @@
                   body: JSON.stringify({ status: btn.getAttribute('data-next') })
                 }).then(function (r) { return r.json().then(function (x) { return { ok: r.ok, d: x }; }); }).then(function (res) {
                   if (res.ok) { toast('Bed status updated!'); loadRoleData(); } else toast(res.d.error || 'Update failed', 'red');
-                });
+                }).catch(netErr);
               });
             });
           }).catch(function () { });
@@ -1811,7 +1898,7 @@
                       toast('Discharged ' + no + ' \u00b7 Bed Bill \u20B9' + res.d.admission.bed_charges_inr);
                       loadRoleData();
                     } else toast(res.d.error || 'Discharge failed', 'red');
-                  });
+                  }).catch(netErr);
                 });
               });
             });
@@ -1831,7 +1918,7 @@
           var ck = res.d.checkin || {};
           box.textContent = res.ok ? ('Checked In! Appt: ' + (ck.appointment_number || '') + ' \u00b7 Queue Token: ' + (ck.queue_token || '')) : (res.d.error || 'Invalid QR token.');
           box.classList.remove('hidden');
-        });
+        }).catch(netErr);
       });
 
       document.getElementById('rx-form').addEventListener('submit', function (e) {
@@ -1855,7 +1942,7 @@
             box.textContent = res.d.error || 'Failed to save prescription.';
           }
           box.classList.remove('hidden');
-        });
+        }).catch(netErr);
       });
 
       document.getElementById('nurse-alert-form').addEventListener('submit', function (e) {
@@ -1871,7 +1958,7 @@
         }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (res) {
           if (res.ok) { document.getElementById('nurse-alert-form').reset(); toast('Ward notification posted!'); loadRoleData(); }
           else toast(res.d.error || 'Failed to post alert', 'red');
-        });
+        }).catch(netErr);
       });
 
       document.getElementById('holiday-form').addEventListener('submit', function (e) {
@@ -1883,7 +1970,29 @@
         }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (res) {
           if (res.ok) { document.getElementById('hol-reason').value = ''; toast('Holiday blocked!'); loadRoleData(); }
           else toast(res.d.error || 'Failed', 'red');
-        });
+        }).catch(netErr);
+      });
+
+      function loadBillingSummary() {
+        var mEl = document.getElementById('bill-export-month');
+        var m = (mEl && mEl.value) ? mEl.value : '';
+        var url = '/api/billing/summary' + (m ? ('?month=' + encodeURIComponent(m)) : '');
+        fetch(url).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+          if (!d || !d.summary) return;
+          var s = d.summary;
+          if (mEl && !mEl.value && s.month) mEl.value = s.month;
+          document.getElementById('bill-kpi-collected').textContent = '\u20B9' + (s.collected_inr || 0);
+          document.getElementById('bill-kpi-pending').textContent = '\u20B9' + (s.pending_inr || 0);
+          document.getElementById('bill-kpi-refunded').textContent = '\u20B9' + (s.refunded_inr || 0);
+          document.getElementById('bill-kpi-net').textContent = '\u20B9' + (s.net_collected_inr || 0);
+        }).catch(function () { });
+      }
+      document.getElementById('bill-export-month').addEventListener('change', loadBillingSummary);
+      document.getElementById('bill-export-csv-btn').addEventListener('click', function () {
+        var m = (document.getElementById('bill-export-month').value || '').trim();
+        var url = '/api/billing/export' + (m ? ('?month=' + encodeURIComponent(m)) : '');
+        window.location.assign(url);
+        toast('Downloading billing CSV' + (m ? (' for ' + m) : '') + '...');
       });
 
       document.getElementById('bill-inv-form').addEventListener('submit', function (e) {
@@ -1894,7 +2003,7 @@
         }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (res) {
           if (res.ok && res.d.invoice) { toast('Invoice ' + res.d.invoice.invoice_number + ' created!'); loadRoleData(); }
           else toast(res.d.error || 'Invoice failed', 'red');
-        });
+        }).catch(netErr);
       });
 
       document.getElementById('bill-rfd-form').addEventListener('submit', function (e) {
@@ -1905,7 +2014,7 @@
         }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (res) {
           if (res.ok && res.d.refund) { document.getElementById('bill-rfd-reason').value = ''; toast('Refund ' + res.d.refund.refund_code + ' processed!'); loadRoleData(); }
           else toast(res.d.error || 'Refund failed', 'red');
-        });
+        }).catch(netErr);
       });
 
       document.getElementById('ipd-admit-form').addEventListener('submit', function (e) {
@@ -1926,7 +2035,7 @@
             toast('Admitted ' + res.d.admission.admission_number + ' to ' + res.d.admission.bed_code + '!');
             loadRoleData();
           } else toast(res.d.error || 'Admission failed', 'red');
-        });
+        }).catch(netErr);
       });
 
       document.getElementById('change-password-form').addEventListener('submit', function (e) {
@@ -1943,7 +2052,7 @@
           st.textContent = res.ok ? 'Password changed cleanly!' : (res.d.error || 'Failed');
           if (res.ok) { if (res.d && res.d.csrf_token) csrfToken = res.d.csrf_token; document.getElementById('change-password-form').reset(); toast('Your login password was updated!'); }
           else toast(res.d.error || 'Password change failed', 'red');
-        });
+        }).catch(netErr);
       });
 
       function syncMfaBadge(enabled) {
@@ -1967,7 +2076,7 @@
             document.getElementById('staff-mfa-uri').textContent = res.d.otpauth_uri || '';
             document.getElementById('staff-mfa-setup-box').classList.remove('hidden');
             toast('Add key to authenticator app and confirm with 6-digit code.');
-          });
+          }).catch(netErr);
       });
 
       document.getElementById('staff-mfa-form').addEventListener('submit', function (e) {
@@ -1987,7 +2096,7 @@
             syncMfaBadge(!!res.d.totp_enabled);
             toast(res.d.message || 'MFA updated!');
           } else toast(res.d.error || 'MFA update failed', 'red');
-        });
+        }).catch(netErr);
       });
 
       document.getElementById('contact-form').addEventListener('submit', function (e) {
@@ -2000,7 +2109,7 @@
           st.textContent = res.ok ? 'Saved to account' : (res.d.error || 'Save failed');
           if (res.ok) toast('Recovery Gmail & mobile saved!');
           else toast(res.d.error || 'Save failed', 'red');
-        });
+        }).catch(netErr);
       });
 
       // Role-Aware Command Palette (Ctrl+K)
@@ -2038,11 +2147,19 @@
       document.getElementById('staff-logout-btn').addEventListener('click', function () {
         fetch('/api/auth/logout', { method: 'POST', headers: { 'X-CSRF-Token': csrfToken } })
           .finally(function () {
-            currentUser = null; csrfToken = ''; allAppts = [];
+            currentUser = null; csrfToken = ''; allAppts = []; notifyApptId = null; pendingAction = null;
             document.getElementById('staff-mfa-setup-box').classList.add('hidden');
             document.getElementById('staff-mfa-wrap').classList.add('hidden');
             document.getElementById('staff-totp').value = '';
             document.getElementById('staff-mfa-msg').textContent = '';
+            document.getElementById('cp-status').textContent = '';
+            document.getElementById('contact-msg').textContent = '';
+            document.getElementById('rx-msg').classList.add('hidden');
+            document.getElementById('qr-result').classList.add('hidden');
+            ['appt-tbody', 'nurse-roster-list', 'nurse-list', 'holidays-list', 'billing-invoices-list', 'billing-refunds-list', 'ipd-beds-grid', 'ipd-admissions-list'].forEach(function (id) {
+              var el = document.getElementById(id);
+              if (el) el.innerHTML = '';
+            });
             dashWrap.classList.add('hidden'); loginCard.classList.remove('hidden');
           });
       });
@@ -2052,8 +2169,10 @@
           var todayIst = h.server_time_ist.slice(0, 10);
           var hd = document.getElementById('hol-date');
           var rxF = document.getElementById('rx-followup');
+          var bm = document.getElementById('bill-export-month');
           if (hd) { hd.min = todayIst; if (!hd.value) hd.value = todayIst; }
           if (rxF) rxF.min = todayIst;
+          if (bm && !bm.value) bm.value = todayIst.slice(0, 7);
         }
       }).catch(function () { });
 

@@ -168,10 +168,13 @@
       .trim();
   }
 
+  var serverTodayIst = '';
+  var slotsClosedReason = '';
+  var slotsOpenCount = 0;
+
   function todayISO() {
-    var now = new Date();
-    var local = new Date(now.getTime() + (330 + now.getTimezoneOffset()) * 60000);
-    return local.toISOString().slice(0, 10);
+    if (serverTodayIst) return serverTodayIst;
+    return new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
   }
 
   var tabBookBtn = document.getElementById('tab-book-btn');
@@ -352,24 +355,29 @@
     var docUser = DEPT_TO_USER[deptSelect.value] || 'dr_rohan';
     var dt = dateInput.value || todayISO();
     slotHidden.value = '';
-    slotsStatus.textContent = 'Checking live availability...';
+    slotsClosedReason = '';
+    slotsOpenCount = 0;
+    slotsStatus.textContent = currentLang === 'mr' ? 'उपलब्ध वेळा तपासत आहे...' : 'Checking live availability...';
     slotsGrid.innerHTML = '<div class="skel-slot"></div>'.repeat(6);
 
     fetch('/api/doctors/' + encodeURIComponent(docUser) + '/slots?date=' + encodeURIComponent(dt))
       .then(function (res) { return res.json().then(function (d) { return { ok: res.ok, data: d }; }); })
       .then(function (out) {
         if (!out.ok) {
-          slotsStatus.textContent = out.data.error || 'Could not load slots.';
+          slotsClosedReason = out.data.error || 'Could not load slots for this date.';
+          slotsStatus.textContent = slotsClosedReason;
           slotsGrid.innerHTML = '';
           return;
         }
         if (out.data.closed_reason) {
+          slotsClosedReason = out.data.closed_reason;
           slotsStatus.textContent = out.data.closed_reason;
           slotsGrid.innerHTML = '<div style="grid-column:1/-1;font-size:12.5px;color:#92400e;background:#fffbeb;border:1px solid #fde68a;border-radius:10px;padding:10px 12px">' + esc(out.data.closed_reason) + '</div>';
           return;
         }
         var openSlots = out.data.available_slots || [];
         var bookedSet = new Set(out.data.booked_slots || []);
+        slotsOpenCount = openSlots.length;
         var allSlots = Array.from(new Set(openSlots.concat(Array.from(bookedSet)))).sort();
         if (!allSlots.length) {
           slotsStatus.textContent = 'No open slots on this date.';
@@ -426,6 +434,16 @@
 
     if (!consent) {
       errBox.textContent = 'Please tick the consent box to confirm your appointment.';
+      errBox.classList.remove('hidden');
+      return;
+    }
+    if (slotsClosedReason) {
+      errBox.textContent = slotsClosedReason;
+      errBox.classList.remove('hidden');
+      return;
+    }
+    if (slotsOpenCount > 0 && !slotTime) {
+      errBox.textContent = 'Please select an available time slot.';
       errBox.classList.remove('hidden');
       return;
     }
@@ -513,7 +531,10 @@
   document.getElementById('conf-new-btn').addEventListener('click', function () {
     currentIdempotencyKey = '';
     document.getElementById('booking-form').reset();
-    dateInput.value = todayISO();
+    document.getElementById('book-error').classList.add('hidden');
+    var td = todayISO();
+    dateInput.min = td;
+    dateInput.value = td;
     updateFeeBadge();
     document.getElementById('booking-confirm-card').classList.add('hidden');
     document.getElementById('booking-form-wrap').classList.remove('hidden');
@@ -543,7 +564,7 @@
 
     var btn = document.getElementById('check-submit-btn');
     btn.disabled = true;
-    btn.textContent = 'Checking...';
+    btn.textContent = currentLang === 'mr' ? 'तपासत आहे...' : 'Checking...';
 
     fetch('/api/appointments/check', {
       method: 'POST',
@@ -568,7 +589,7 @@
           : 'Not Checked In Yet (Show Appointment No. at Reception)';
         var rctypeEl = document.getElementById('res-ctype');
         if (rctypeEl) rctypeEl.textContent = (a.consultation_type === 'video_call') ? 'Video Call from Home (Teleconsultation)' : 'Hospital Visit (In-Person OPD)';
-        document.getElementById('res-fee').textContent = '\u20B9' + a.consultation_fee + ' \u2014 Online (' + String(a.payment_status || 'PENDING').toUpperCase() + ')';
+        document.getElementById('res-fee').textContent = '\u20B9' + a.consultation_fee + ' \u2014 ' + String(a.payment_status || 'PENDING').toUpperCase();
         document.getElementById('res-status-badge').textContent = String(a.status || 'confirmed').toUpperCase();
         var vBox = document.getElementById('res-video-box');
         var vSt = document.getElementById('res-video-status');
@@ -581,12 +602,15 @@
             vBtn.classList.remove('hidden');
           } else if (String(a.payment_status || '').toUpperCase() !== 'PAID') {
             vSt.textContent = currentLang === 'mr' ? 'व्हिडिओ सल्ला सुरू करण्यासाठी ऑनलाइन पेमेंट पूर्ण करा.' : 'Complete online payment to unlock your video consultation room.';
+            vBtn.href = '#';
             vBtn.classList.add('hidden');
           } else {
             vSt.textContent = currentLang === 'mr' ? 'पेमेंट पूर्ण! डॉक्टरांनी व्हिडिओ कॉल सुरू करण्याची प्रतीक्षा करा.' : 'Payment Confirmed! Waiting for Doctor to start the video call at your booked slot time.';
+            vBtn.href = '#';
             vBtn.classList.add('hidden');
           }
         } else if (vBox) {
+          if (vBtn) { vBtn.href = '#'; vBtn.classList.add('hidden'); }
           vBox.classList.add('hidden');
         }
         resCard.classList.remove('hidden');
@@ -639,8 +663,16 @@
     .then(function (r) { return r.ok ? r.json() : null; })
     .then(function (info) {
       if (!info) return;
-      if (info.today_ist) { dateInput.min = info.today_ist; dateInput.value = info.today_ist; }
-      if (Array.isArray(info.doctors) && info.doctors.length) { loadedDoctors = info.doctors; filterDoctors(); }
+      if (info.today_ist) { serverTodayIst = info.today_ist; dateInput.min = info.today_ist; dateInput.value = info.today_ist; }
+      if (Array.isArray(info.doctors) && info.doctors.length) {
+        loadedDoctors = info.doctors;
+        info.doctors.forEach(function (d) {
+          var key = Object.keys(DEPT_TO_USER).find(function (k) { return DEPT_TO_USER[k] === d.username; });
+          if (key && d.consultation_fee_inr) DEPT_TO_FEE[key] = Number(d.consultation_fee_inr);
+        });
+        updateFeeBadge();
+        filterDoctors();
+      }
     })
     .catch(function () {})
     .finally(loadSlots);
