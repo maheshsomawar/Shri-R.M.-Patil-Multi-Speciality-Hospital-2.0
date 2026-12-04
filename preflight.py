@@ -41,11 +41,28 @@ def run_preflight(cfg: Any, db: Any = None) -> Dict[str, Any]:
         "pass" if cfg.secure_cookies else "warn",
         "SECURE_COOKIES=true." if cfg.secure_cookies else "SECURE_COOKIES=false (set true behind HTTPS Caddy).",
     )
+    trusted_nets = tuple(getattr(cfg, "trusted_proxy_networks", ()) or ())
+    if cfg.trust_proxy:
+        if not trusted_nets:
+            tp_level = "fail"
+            tp_detail = "TRUST_PROXY=true requires explicit TRUSTED_PROXY_CIDRS allowlist."
+        elif any(getattr(net, "prefixlen", 32) == 0 for net in trusted_nets):
+            tp_level = "fail"
+            tp_detail = "TRUSTED_PROXY_CIDRS must not wildcard all addresses (0.0.0.0/0 or ::/0)."
+        else:
+            tp_level = "pass"
+            tp_detail = f"TRUST_PROXY=true (allowlist: {', '.join(str(n) for n in trusted_nets)})."
+    else:
+        tp_level = "warn"
+        tp_detail = "TRUST_PROXY=false (enable behind Caddy/Nginx with explicit TRUSTED_PROXY_CIDRS)."
+    add("trust_proxy", "Reverse Proxy Real-IP Trust", tp_level, tp_detail)
+
+    strict_on = bool(getattr(cfg, "strict_startup", False))
     add(
-        "trust_proxy",
-        "Reverse Proxy Real-IP Trust",
-        "pass" if cfg.trust_proxy else "warn",
-        "TRUST_PROXY=true (reads X-Real-IP from proxy)." if cfg.trust_proxy else "TRUST_PROXY=false (enable behind Caddy/Nginx).",
+        "strict_startup",
+        "Strict Production Startup Gate",
+        "pass" if strict_on else "warn",
+        "STRICT_STARTUP=true (refuses insecure startup)." if strict_on else "STRICT_STARTUP=false (set true in production .env so unsafe boots fail closed).",
     )
 
     base_url = (cfg.public_base_url or "").strip()

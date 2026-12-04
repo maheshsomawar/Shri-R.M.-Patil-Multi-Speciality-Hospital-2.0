@@ -667,6 +667,87 @@ def _m015_decommission_pharmacy_and_lab(conn: sqlite3.Connection) -> None:
     conn.execute("UPDATE users SET active = 0 WHERE role IN ('pharmacist', 'lab_tech')")
 
 
+def _m016_durable_jobs_and_security_state(conn: sqlite3.Connection) -> None:
+    """Extend background_jobs for leased outbox lifecycle, persist revoked tokens & recovery limits, and add missing secondary indexes."""
+    job_cols = {row[1] for row in conn.execute("PRAGMA table_info(background_jobs)").fetchall()}
+    if "lease_owner" not in job_cols:
+        conn.execute("PRAGMA foreign_keys=OFF;")
+        conn.executescript(
+            """
+            CREATE TABLE background_jobs_new (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                job_type TEXT NOT NULL,
+                idempotency_key TEXT UNIQUE NOT NULL,
+                payload_json TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending'
+                    CHECK(status IN ('pending', 'processing', 'completed', 'failed', 'dead')),
+                attempts INTEGER NOT NULL DEFAULT 0,
+                max_attempts INTEGER NOT NULL DEFAULT 5,
+                last_error TEXT NOT NULL DEFAULT '',
+                run_after INTEGER NOT NULL,
+                lease_owner TEXT NOT NULL DEFAULT '',
+                lease_until INTEGER NOT NULL DEFAULT 0,
+                completed_at INTEGER,
+                dead_at INTEGER,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
+
+            INSERT INTO background_jobs_new (
+                id, job_type, idempotency_key, payload_json, status,
+                attempts, max_attempts, last_error, run_after,
+                lease_owner, lease_until, completed_at, dead_at, created_at, updated_at
+            )
+            SELECT id, job_type, idempotency_key, payload_json, status,
+                   attempts, max_attempts, last_error, run_after,
+                   '', 0,
+                   CASE WHEN status = 'completed' THEN updated_at ELSE NULL END,
+                   CASE WHEN status = 'failed' THEN updated_at ELSE NULL END,
+                   created_at, updated_at
+            FROM background_jobs;
+
+            DROP TABLE background_jobs;
+            ALTER TABLE background_jobs_new RENAME TO background_jobs;
+            """
+        )
+        conn.execute("PRAGMA foreign_keys=ON;")
+
+    conn.executescript(
+        """
+        CREATE INDEX IF NOT EXISTS idx_jobs_status_run
+            ON background_jobs(status, run_after);
+        CREATE INDEX IF NOT EXISTS idx_jobs_status_lease
+            ON background_jobs(status, lease_until);
+
+        CREATE TABLE IF NOT EXISTS revoked_tokens (
+            sig_hash TEXT PRIMARY KEY,
+            expires_at INTEGER NOT NULL,
+            created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_revoked_tokens_expires
+            ON revoked_tokens(expires_at);
+
+        CREATE TABLE IF NOT EXISTS recovery_rate_limits (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            bucket_key TEXT NOT NULL,
+            created_at_ms INTEGER NOT NULL,
+            expires_at_ms INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_recovery_limits_bucket_ts
+            ON recovery_rate_limits(bucket_key, created_at_ms);
+        CREATE INDEX IF NOT EXISTS idx_recovery_limits_expires
+            ON recovery_rate_limits(expires_at_ms);
+
+        CREATE INDEX IF NOT EXISTS idx_refunds_appointment
+            ON refunds(appointment_id);
+        CREATE INDEX IF NOT EXISTS idx_refunds_created_at
+            ON refunds(created_at);
+        CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at
+            ON audit_logs(created_at);
+        """
+    )
+
+
 MIGRATIONS: List[Tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("001_initial_schema", _m001_initial_schema),
     ("002_departments_and_doctors", _m002_departments_and_doctors),
@@ -683,6 +764,7 @@ MIGRATIONS: List[Tuple[str, Callable[[sqlite3.Connection], None]]] = [
     ("013_mfa_and_ops_hardening", _m013_mfa_and_ops_hardening),
     ("014_teleconsultation_video_rooms", _m014_teleconsultation_video_rooms),
     ("015_decommission_pharmacy_and_lab", _m015_decommission_pharmacy_and_lab),
+    ("016_durable_jobs_and_security_state", _m016_durable_jobs_and_security_state),
 ]
 
 

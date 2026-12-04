@@ -85,7 +85,6 @@ img{display:block;max-width:100%;height:auto}
 .card:hover{border-color:#00768A;box-shadow:0 8px 22px rgba(0,118,138,.08)}
 .card-ico{width:46px;height:46px;border-radius:12px;background:#f0fdfa;color:#00768A;font-weight:800;font-size:12px;display:flex;align-items:center;justify-content:center;margin-bottom:14px}
 .ico-orange{background:#fff7ed;color:#E86A33}
-.ico-green{background:#ecfdf5;color:#047857}
 .card h3{margin:0;font-size:16px;font-weight:700;color:#0f172a}
 .card p{margin:6px 0 0;font-size:13.5px;color:#475569;line-height:1.55}
 
@@ -232,7 +231,6 @@ img{display:block;max-width:100%;height:auto}
 /* UX Patterns: Skeleton Loaders, Field Validation & Offline Banner */
 @keyframes shimmer{0%{background-position:-200% 0}100%{background-position:200% 0}}
 .skel-slot{height:42px;border-radius:10px;background:linear-gradient(90deg,#f1f5f9 25%,#e2e8f0 50%,#f1f5f9 75%);background-size:200% 100%;animation:shimmer 1.3s infinite}
-.field-err{font-size:11.5px;color:#b91c1c;margin-top:4px;font-weight:600}
 .offline-bar{background:#fef3c7;border-bottom:1px solid #fcd34d;color:#92400e;font-size:12.5px;font-weight:700;text-align:center;padding:8px 14px}
 
 /* Accessibility (WCAG), Doctor Search & FAQ Accordion */

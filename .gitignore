@@ -6,6 +6,7 @@
 
 # Databases & Runtime Data
 data/
+backups/
 *.db
 *.db-wal
 *.db-shm
@@ -18,3 +19,6 @@ __pycache__/
 .venv/
 venv/
 *.log
+
+# Local archival hospital repository — never stage
+/hospital/

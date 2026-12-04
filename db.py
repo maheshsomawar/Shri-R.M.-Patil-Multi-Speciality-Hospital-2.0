@@ -14,6 +14,7 @@ import hashlib
 import hmac
 import json
 import os
+import random
 import secrets
 import sqlite3
 import struct
@@ -160,6 +161,40 @@ class HospitalDB:
         with self._connect() as conn:
             conn.execute("PRAGMA journal_mode=WAL;")
             run_migrations(conn)
+
+    def _run_with_busy_retry(self, fn: Any, max_retries: int = 6) -> Any:
+        """Execute a short write transaction inside BEGIN IMMEDIATE with bounded SQLite BUSY/LOCKED retries."""
+        delay = 0.01
+        for attempt in range(max_retries + 1):
+            conn = sqlite3.connect(self.db_path, timeout=15.0, check_same_thread=False)
+            conn.row_factory = sqlite3.Row
+            try:
+                conn.execute("PRAGMA synchronous=NORMAL;")
+                conn.execute("PRAGMA foreign_keys=ON;")
+                conn.execute("PRAGMA busy_timeout=10000;")
+                conn.execute("BEGIN IMMEDIATE;")
+                result = fn(conn)
+                conn.commit()
+                return result
+            except sqlite3.OperationalError as exc:
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
+                msg = str(exc).lower()
+                if attempt < max_retries and ("locked" in msg or "busy" in msg):
+                    time.sleep(delay + random.uniform(0.0, delay * 0.5))
+                    delay = min(0.16, delay * 2.0)
+                    continue
+                raise
+            except Exception:
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
+                raise
+            finally:
+                conn.close()
 
     def list_departments(self) -> List[Dict[str, Any]]:
         with self._connect() as conn:
@@ -406,6 +441,8 @@ class HospitalDB:
         slot_time: str = "",
         whatsapp_opt_in: bool = False,
         consultation_type: str = "in_person",
+        queue_confirmation_outbox: bool = False,
+        max_attempts: int = 5,
     ) -> Dict[str, Any]:
         appt_date = appointment_date or ist_today()
         if appt_date < ist_today():
@@ -475,8 +512,94 @@ class HospitalDB:
                 except sqlite3.IntegrityError:
                     raise SlotConflictError(f"Time slot {slot_time} on {appt_date} was just booked by another patient.")
 
-                return {
-                    "id": cur.lastrowid,
+                appt_id = int(cur.lastrowid)
+                outbox_notifications: Dict[str, Any] = {}
+                if queue_confirmation_outbox:
+                    sms_text = (
+                        f"Shri R.M. Patil Hospital, Chakur: Dear {first_name} {last_name}, "
+                        f"your appointment is booked! Appointment No: {appointment_number} | "
+                        f"Date: {appt_date} | {department}. Helpline: 02381-299133."
+                    )
+                    sms_cur = conn.execute(
+                        """
+                        INSERT INTO notifications
+                        (appointment_id, appointment_number, doctor_username, recipient_mobile,
+                         channel, notification_type, body, delivery_status, sent_by, created_at)
+                        VALUES (?, ?, ?, ?, 'sms', 'booking_confirmation', ?, 'queued', 'system', ?)
+                        """,
+                        (appt_id, appointment_number, doctor_username, mobile, sms_text, now),
+                    )
+                    sms_nid = int(sms_cur.lastrowid)
+                    conn.execute(
+                        """
+                        INSERT INTO background_jobs
+                        (job_type, idempotency_key, payload_json, status, attempts, max_attempts, run_after, created_at, updated_at)
+                        VALUES ('appointment_notification', ?, ?, 'pending', 0, ?, ?, ?, ?)
+                        """,
+                        (
+                            f"appt_confirm:{appt_id}:sms",
+                            json.dumps({"appointment_id": appt_id, "notification_id": sms_nid, "channel": "sms"}, separators=(",", ":")),
+                            max(1, int(max_attempts)),
+                            now,
+                            now,
+                            now,
+                        ),
+                    )
+                    outbox_notifications["sms"] = {
+                        "id": sms_nid,
+                        "appointment_id": appt_id,
+                        "appointment_number": appointment_number,
+                        "doctor_username": doctor_username,
+                        "recipient_mobile": mobile,
+                        "channel": "sms",
+                        "notification_type": "booking_confirmation",
+                        "body": sms_text,
+                        "delivery_status": "queued",
+                        "sent_by": "system",
+                        "created_at": now,
+                    }
+                    if wa_flag:
+                        wa_cur = conn.execute(
+                            """
+                            INSERT INTO notifications
+                            (appointment_id, appointment_number, doctor_username, recipient_mobile,
+                             channel, notification_type, body, delivery_status, sent_by, created_at)
+                            VALUES (?, ?, ?, ?, 'whatsapp', 'booking_whatsapp', ?, 'queued', 'system', ?)
+                            """,
+                            (appt_id, appointment_number, doctor_username, mobile, sms_text, now),
+                        )
+                        wa_nid = int(wa_cur.lastrowid)
+                        conn.execute(
+                            """
+                            INSERT INTO background_jobs
+                            (job_type, idempotency_key, payload_json, status, attempts, max_attempts, run_after, created_at, updated_at)
+                            VALUES ('appointment_notification', ?, ?, 'pending', 0, ?, ?, ?, ?)
+                            """,
+                            (
+                                f"appt_confirm:{appt_id}:whatsapp",
+                                json.dumps({"appointment_id": appt_id, "notification_id": wa_nid, "channel": "whatsapp"}, separators=(",", ":")),
+                                max(1, int(max_attempts)),
+                                now,
+                                now,
+                                now,
+                            ),
+                        )
+                        outbox_notifications["whatsapp"] = {
+                            "id": wa_nid,
+                            "appointment_id": appt_id,
+                            "appointment_number": appointment_number,
+                            "doctor_username": doctor_username,
+                            "recipient_mobile": mobile,
+                            "channel": "whatsapp",
+                            "notification_type": "booking_whatsapp",
+                            "body": sms_text,
+                            "delivery_status": "queued",
+                            "sent_by": "system",
+                            "created_at": now,
+                        }
+
+                res_record = {
+                    "id": appt_id,
                     "appointment_number": appointment_number,
                     "reference_code": ref_code,
                     "appointment_date": appt_date,
@@ -495,6 +618,9 @@ class HospitalDB:
                     "video_room_active": False,
                     "created_at": now,
                 }
+                if queue_confirmation_outbox:
+                    res_record["_outbox_notifications"] = outbox_notifications
+                return res_record
 
     def lookup_appointment_status(self, appointment_number: str, mobile: str) -> Optional[Dict[str, Any]]:
         """Privacy-safe patient self-service lookup requiring BOTH exact appointment_number and mobile.
@@ -1798,65 +1924,454 @@ class HospitalDB:
                     "processed_by": processed_by,
                 }, None
 
-    def enqueue_job(self, job_type: str, idempotency_key: str, payload_json: str, delay_sec: int = 0) -> Tuple[bool, Optional[int]]:
+    def enqueue_staff_notification_outbox(
+        self,
+        appointment_id: int,
+        appointment_number: str,
+        doctor_username: str,
+        recipient_mobile: str,
+        notification_type: str,
+        body: str,
+        sent_by: str,
+        channels: Tuple[str, ...],
+        max_attempts: int = 5,
+        idempotency_prefix: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        """Atomically persist notification rows and matching outbox jobs in one SQLite transaction."""
+        now = int(time.time())
+        prefix = idempotency_prefix or f"staff_notify:{appointment_id}:{now}:{secrets.token_hex(6)}"
+
+        def _tx(conn: sqlite3.Connection) -> List[Dict[str, Any]]:
+            saved: List[Dict[str, Any]] = []
+            for raw_ch in channels:
+                ch = raw_ch if raw_ch in ("sms", "whatsapp") else "sms"
+                cur = conn.execute(
+                    """
+                    INSERT INTO notifications
+                    (appointment_id, appointment_number, doctor_username, recipient_mobile,
+                     channel, notification_type, body, delivery_status, sent_by, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)
+                    """,
+                    (appointment_id, appointment_number, doctor_username, recipient_mobile, ch, notification_type, body, sent_by, now),
+                )
+                nid = int(cur.lastrowid)
+                conn.execute(
+                    """
+                    INSERT INTO background_jobs
+                    (job_type, idempotency_key, payload_json, status, attempts, max_attempts, run_after, created_at, updated_at)
+                    VALUES ('appointment_notification', ?, ?, 'pending', 0, ?, ?, ?, ?)
+                    """,
+                    (
+                        f"{prefix}:{ch}",
+                        json.dumps({"appointment_id": appointment_id, "notification_id": nid, "channel": ch}, separators=(",", ":")),
+                        max(1, int(max_attempts)),
+                        now,
+                        now,
+                        now,
+                    ),
+                )
+                saved.append(
+                    {
+                        "id": nid,
+                        "appointment_id": appointment_id,
+                        "appointment_number": appointment_number,
+                        "doctor_username": doctor_username,
+                        "recipient_mobile": recipient_mobile,
+                        "channel": ch,
+                        "notification_type": notification_type,
+                        "body": body,
+                        "delivery_status": "queued",
+                        "sent_by": sent_by,
+                        "created_at": now,
+                    }
+                )
+            return saved
+
+        return self._run_with_busy_retry(_tx)
+
+    def enqueue_job(
+        self,
+        job_type: str,
+        idempotency_key: str,
+        payload_json: str,
+        delay_sec: int = 0,
+        max_attempts: int = 5,
+    ) -> Tuple[bool, Optional[int]]:
         """Enqueue a durable background job. Returns (False, None) if duplicate idempotency_key."""
         now = int(time.time())
-        with self._connect() as conn:
+
+        def _tx(conn: sqlite3.Connection) -> Tuple[bool, Optional[int]]:
             try:
                 cur = conn.execute(
                     """
                     INSERT INTO background_jobs
                     (job_type, idempotency_key, payload_json, status, attempts, max_attempts, run_after, created_at, updated_at)
-                    VALUES (?, ?, ?, 'pending', 0, 3, ?, ?, ?)
+                    VALUES (?, ?, ?, 'pending', 0, ?, ?, ?, ?)
                     """,
-                    (job_type, idempotency_key, payload_json, now + max(0, delay_sec), now, now),
+                    (job_type, idempotency_key, payload_json, max(1, int(max_attempts)), now + max(0, delay_sec), now, now),
                 )
                 return True, cur.lastrowid
             except sqlite3.IntegrityError:
                 return False, None
 
-    def process_pending_jobs(self, limit: int = 20) -> Dict[str, int]:
-        """Process due background jobs with retry tracking and zero duplicate execution."""
-        now = int(time.time())
+        return self._run_with_busy_retry(_tx)
+
+    def claim_next_due_job(
+        self,
+        worker_id: str,
+        lease_sec: int = 60,
+        now_ts: Optional[int] = None,
+        job_types: Optional[Tuple[str, ...]] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Atomically claim the next due pending job or recover an expired processing lease via BEGIN IMMEDIATE."""
+        now = int(time.time()) if now_ts is None else int(now_ts)
+        lease_until = now + max(1, int(lease_sec))
+
+        def _tx(conn: sqlite3.Connection) -> Optional[Dict[str, Any]]:
+            # Sweep expired processing leases that have already exhausted max_attempts into terminal 'dead'
+            conn.execute(
+                """
+                UPDATE background_jobs
+                SET status = 'dead',
+                    dead_at = ?,
+                    lease_owner = '',
+                    lease_until = 0,
+                    last_error = CASE WHEN last_error != '' THEN last_error ELSE 'lease_expired_max_attempts' END,
+                    updated_at = ?
+                WHERE status = 'processing' AND lease_until <= ? AND attempts >= max_attempts
+                """,
+                (now, now, now),
+            )
+            type_clause = ""
+            extra_params: Tuple[Any, ...] = ()
+            if job_types:
+                placeholders = ",".join("?" for _ in job_types)
+                type_clause = f" AND job_type IN ({placeholders})"
+                extra_params = tuple(job_types)
+
+            due_pending = conn.execute(
+                f"""
+                SELECT id, run_after AS due_ts
+                FROM background_jobs
+                WHERE status = 'pending' AND run_after <= ?{type_clause}
+                ORDER BY run_after ASC, id ASC
+                LIMIT 1
+                """,
+                (now, *extra_params),
+            ).fetchone()
+            due_expired = conn.execute(
+                f"""
+                SELECT id, lease_until AS due_ts
+                FROM background_jobs
+                WHERE status = 'processing' AND lease_until <= ? AND attempts < max_attempts{type_clause}
+                ORDER BY lease_until ASC, id ASC
+                LIMIT 1
+                """,
+                (now, *extra_params),
+            ).fetchone()
+
+            cand_id: Optional[int] = None
+            if due_pending and due_expired:
+                cand_id = int(due_pending["id"]) if int(due_pending["due_ts"]) <= int(due_expired["due_ts"]) else int(due_expired["id"])
+            elif due_pending:
+                cand_id = int(due_pending["id"])
+            elif due_expired:
+                cand_id = int(due_expired["id"])
+
+            if cand_id is None:
+                return None
+
+            cur = conn.execute(
+                """
+                UPDATE background_jobs
+                SET status = 'processing',
+                    attempts = attempts + 1,
+                    lease_owner = ?,
+                    lease_until = ?,
+                    updated_at = ?
+                WHERE id = ?
+                  AND ((status = 'pending' AND run_after <= ?) OR (status = 'processing' AND lease_until <= ? AND attempts < max_attempts))
+                """,
+                (worker_id, lease_until, now, cand_id, now, now),
+            )
+            if cur.rowcount != 1:
+                return None
+            row = conn.execute("SELECT * FROM background_jobs WHERE id = ?", (cand_id,)).fetchone()
+            return dict(row) if row else None
+
+        return self._run_with_busy_retry(_tx)
+
+    def get_notification_dispatch_context(self, appointment_id: int, notification_id: int) -> Optional[Dict[str, Any]]:
+        """Fetch minimal delivery target data at dispatch time so background_jobs payloads avoid storing PII."""
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT n.id AS notification_id, n.appointment_id, n.appointment_number,
+                       n.channel, n.notification_type, n.body, n.delivery_status,
+                       a.mobile, a.status AS appointment_status
+                FROM notifications n
+                JOIN appointments a ON a.id = n.appointment_id
+                WHERE n.id = ? AND n.appointment_id = ?
+                """,
+                (notification_id, appointment_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def complete_job(
+        self,
+        job_id: int,
+        lease_owner: str,
+        notification_id: Optional[int] = None,
+        delivery_status: str = "sent",
+        now_ts: Optional[int] = None,
+    ) -> bool:
+        """Mark a leased processing job completed only if caller still holds the active lease."""
+        now = int(time.time()) if now_ts is None else int(now_ts)
+
+        def _tx(conn: sqlite3.Connection) -> bool:
+            cur = conn.execute(
+                """
+                UPDATE background_jobs
+                SET status = 'completed',
+                    completed_at = ?,
+                    lease_owner = '',
+                    lease_until = 0,
+                    last_error = '',
+                    updated_at = ?
+                WHERE id = ? AND status = 'processing' AND lease_owner = ?
+                """,
+                (now, now, job_id, lease_owner),
+            )
+            if cur.rowcount != 1:
+                return False
+            if notification_id is not None:
+                conn.execute(
+                    "UPDATE notifications SET delivery_status = ? WHERE id = ?",
+                    (delivery_status, notification_id),
+                )
+            return True
+
+        return self._run_with_busy_retry(_tx)
+
+    def fail_job_attempt(
+        self,
+        job_id: int,
+        lease_owner: str,
+        error_summary: str,
+        retry_delay_sec: int,
+        permanent: bool = False,
+        notification_id: Optional[int] = None,
+        now_ts: Optional[int] = None,
+    ) -> Optional[str]:
+        """Transition a failed leased attempt to retry pending backoff or terminal dead state."""
+        now = int(time.time()) if now_ts is None else int(now_ts)
+        safe_err = str(error_summary or "dispatch_error")[:160]
+
+        def _tx(conn: sqlite3.Connection) -> Optional[str]:
+            row = conn.execute(
+                "SELECT attempts, max_attempts, status, lease_owner FROM background_jobs WHERE id = ?",
+                (job_id,),
+            ).fetchone()
+            if not row or row["status"] != "processing" or row["lease_owner"] != lease_owner:
+                return None
+            is_dead = bool(permanent) or int(row["attempts"]) >= int(row["max_attempts"])
+            if is_dead:
+                cur = conn.execute(
+                    """
+                    UPDATE background_jobs
+                    SET status = 'dead',
+                        dead_at = ?,
+                        lease_owner = '',
+                        lease_until = 0,
+                        last_error = ?,
+                        updated_at = ?
+                    WHERE id = ? AND status = 'processing' AND lease_owner = ?
+                    """,
+                    (now, safe_err, now, job_id, lease_owner),
+                )
+                if cur.rowcount != 1:
+                    return None
+                if notification_id is not None:
+                    conn.execute(
+                        "UPDATE notifications SET delivery_status = 'failed' WHERE id = ?",
+                        (notification_id,),
+                    )
+                return "dead"
+
+            next_run = now + max(1, int(retry_delay_sec))
+            cur = conn.execute(
+                """
+                UPDATE background_jobs
+                SET status = 'pending',
+                    run_after = ?,
+                    lease_owner = '',
+                    lease_until = 0,
+                    last_error = ?,
+                    updated_at = ?
+                WHERE id = ? AND status = 'processing' AND lease_owner = ?
+                """,
+                (next_run, safe_err, now, job_id, lease_owner),
+            )
+            if cur.rowcount != 1:
+                return None
+            if notification_id is not None:
+                conn.execute(
+                    "UPDATE notifications SET delivery_status = 'retrying' WHERE id = ?",
+                    (notification_id,),
+                )
+            return "pending"
+
+        return self._run_with_busy_retry(_tx)
+
+    def next_pending_job_eta(self) -> Optional[int]:
+        """Return earliest scheduled UNIX timestamp among pending jobs, or None if queue empty."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT run_after FROM background_jobs WHERE status = 'pending' ORDER BY run_after ASC LIMIT 1"
+            ).fetchone()
+            return int(row["run_after"]) if row else None
+
+    def process_pending_jobs(self, limit: int = 20, dispatcher: Optional[Any] = None, worker_id: str = "sync-runner") -> Dict[str, int]:
+        """Claim and process due background jobs using durable lease transactions."""
         processed = 0
         failed = 0
-        with self._booking_lock:
-            with self._connect() as conn:
-                rows = conn.execute(
-                    """
-                    SELECT id, job_type, payload_json, attempts, max_attempts
-                    FROM background_jobs
-                    WHERE status = 'pending' AND run_after <= ?
-                    ORDER BY run_after ASC
-                    LIMIT ?
-                    """,
-                    (now, limit),
-                ).fetchall()
-                for r in rows:
-                    try:
-                        # Mark completed after executing job handler safely
-                        conn.execute(
-                            "UPDATE background_jobs SET status = 'completed', attempts = attempts + 1, updated_at = ? WHERE id = ?",
-                            (now, r["id"]),
-                        )
-                        processed += 1
-                    except Exception as exc:
-                        new_att = int(r["attempts"]) + 1
-                        new_st = "failed" if new_att >= int(r["max_attempts"]) else "pending"
-                        conn.execute(
-                            "UPDATE background_jobs SET status = ?, attempts = ?, last_error = ?, updated_at = ? WHERE id = ?",
-                            (new_st, new_att, str(exc)[:200], now, r["id"]),
-                        )
-                        failed += 1
+        for _ in range(max(1, int(limit))):
+            job = self.claim_next_due_job(worker_id=worker_id, lease_sec=60)
+            if not job:
+                break
+            try:
+                if dispatcher is not None:
+                    dispatcher(job)
+                elif job["job_type"] == "appointment_notification":
+                    payload = json.loads(job.get("payload_json") or "{}")
+                    self.fail_job_attempt(
+                        int(job["id"]),
+                        worker_id,
+                        "no_dispatcher_configured",
+                        retry_delay_sec=5,
+                        notification_id=payload.get("notification_id"),
+                    )
+                    failed += 1
+                    continue
+                self.complete_job(int(job["id"]), lease_owner=worker_id)
+                processed += 1
+            except Exception as exc:
+                self.fail_job_attempt(
+                    int(job["id"]),
+                    worker_id,
+                    str(exc)[:160],
+                    retry_delay_sec=5,
+                )
+                failed += 1
         return {"processed": processed, "failed": failed}
 
     def get_job_stats(self) -> Dict[str, int]:
         with self._connect() as conn:
             rows = conn.execute("SELECT status, COUNT(*) AS cnt FROM background_jobs GROUP BY status").fetchall()
-            counts = {"pending": 0, "completed": 0, "failed": 0}
+            counts = {"pending": 0, "processing": 0, "completed": 0, "dead": 0, "failed": 0}
             for r in rows:
                 counts[r["status"]] = int(r["cnt"])
             return counts
+
+    def list_background_jobs(self, status: Optional[str] = None, limit: int = 50) -> List[Dict[str, Any]]:
+        with self._connect() as conn:
+            if status:
+                rows = conn.execute(
+                    "SELECT * FROM background_jobs WHERE status = ? ORDER BY id DESC LIMIT ?",
+                    (status, max(1, int(limit))),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM background_jobs ORDER BY id DESC LIMIT ?",
+                    (max(1, int(limit)),),
+                ).fetchall()
+            return [dict(r) for r in rows]
+
+    def revoke_token_persistent(
+        self, sig_hash: str, expires_at: int, max_revoked: int, now_ts: Optional[int] = None
+    ) -> str:
+        """Persistently revoke a hashed session token signature without evicting valid revocations."""
+        now = int(time.time()) if now_ts is None else int(now_ts)
+        cap = max(1, int(max_revoked))
+
+        def _tx(conn: sqlite3.Connection) -> str:
+            conn.execute("DELETE FROM revoked_tokens WHERE expires_at < ?", (now,))
+            if expires_at < now:
+                return "expired"
+            existing = conn.execute("SELECT 1 FROM revoked_tokens WHERE sig_hash = ?", (sig_hash,)).fetchone()
+            if existing:
+                return "already_revoked"
+            cnt_row = conn.execute("SELECT COUNT(*) AS cnt FROM revoked_tokens").fetchone()
+            if int(cnt_row["cnt"] if cnt_row else 0) >= cap:
+                return "capacity_exhausted"
+            conn.execute(
+                "INSERT INTO revoked_tokens (sig_hash, expires_at, created_at) VALUES (?, ?, ?)",
+                (sig_hash, int(expires_at), now),
+            )
+            return "revoked"
+
+        return self._run_with_busy_retry(_tx)
+
+    def is_token_revoked_persistent(self, sig_hash: str) -> bool:
+        """Check SQLite revocation table; raises on DB error so caller fails closed."""
+        with self._connect() as conn:
+            row = conn.execute("SELECT 1 FROM revoked_tokens WHERE sig_hash = ? LIMIT 1", (sig_hash,)).fetchone()
+            return row is not None
+
+    def count_active_revoked_tokens(self, now_ts: Optional[int] = None) -> int:
+        now = int(time.time()) if now_ts is None else int(now_ts)
+        with self._connect() as conn:
+            row = conn.execute("SELECT COUNT(*) AS cnt FROM revoked_tokens WHERE expires_at >= ?", (now,)).fetchone()
+            return int(row["cnt"] if row else 0)
+
+    def consume_recovery_rate_limit(
+        self,
+        bucket_key: str,
+        limit: int,
+        window_sec: float,
+        max_rows: int = 16384,
+        now_ms: Optional[int] = None,
+    ) -> Tuple[bool, int]:
+        """Atomically evaluate and record a keyed password-recovery limit across processes/restarts."""
+        now_val = int(time.time() * 1000) if now_ms is None else int(now_ms)
+        win_ms = max(1000, int(round(float(window_sec) * 1000)))
+        cutoff_ms = now_val - win_ms
+        cap = max(1, int(max_rows))
+
+        def _tx(conn: sqlite3.Connection) -> Tuple[bool, int]:
+            conn.execute("DELETE FROM recovery_rate_limits WHERE expires_at_ms <= ?", (now_val,))
+            row = conn.execute(
+                """
+                SELECT COUNT(*) AS cnt, MIN(created_at_ms) AS oldest
+                FROM recovery_rate_limits
+                WHERE bucket_key = ? AND created_at_ms > ?
+                """,
+                (bucket_key, cutoff_ms),
+            ).fetchone()
+            cnt = int(row["cnt"] if row else 0)
+            if cnt >= max(1, int(limit)):
+                oldest = int(row["oldest"] if row and row["oldest"] is not None else now_val)
+                retry_sec = max(1, int(((oldest + win_ms - now_val) + 999) // 1000))
+                return False, retry_sec
+            tot_row = conn.execute("SELECT COUNT(*) AS cnt FROM recovery_rate_limits").fetchone()
+            if int(tot_row["cnt"] if tot_row else 0) >= cap:
+                return False, max(1, int(round(win_ms / 1000.0)))
+            conn.execute(
+                "INSERT INTO recovery_rate_limits (bucket_key, created_at_ms, expires_at_ms) VALUES (?, ?, ?)",
+                (bucket_key, now_val, now_val + win_ms),
+            )
+            return True, 0
+
+        return self._run_with_busy_retry(_tx)
+
+    def clear_recovery_rate_limits(self, bucket_key: Optional[str] = None) -> None:
+        def _tx(conn: sqlite3.Connection) -> None:
+            if bucket_key:
+                conn.execute("DELETE FROM recovery_rate_limits WHERE bucket_key = ?", (bucket_key,))
+            else:
+                conn.execute("DELETE FROM recovery_rate_limits")
+
+        self._run_with_busy_retry(_tx)
 
     def update_user_recovery_contact(self, username: str, email: str, phone: str) -> bool:
         """Persist a user's recovery email and phone for self-service password reset."""
@@ -1867,7 +2382,13 @@ class HospitalDB:
             )
             return cur.rowcount > 0
 
-    def create_password_reset_code(self, username: str, email: str = "", phone: str = "") -> Optional[str]:
+    def create_password_reset_code(
+        self,
+        username: str,
+        email: str = "",
+        phone: str = "",
+        audit_ip: Optional[str] = None,
+    ) -> Optional[str]:
         """Verify username matches registered Gmail or phone, store SHA-256 hash of 6-digit OTP (10-min TTL)."""
         now = int(time.time())
         with self._connect() as conn:
@@ -1878,22 +2399,38 @@ class HospitalDB:
                 """,
                 (username,),
             ).fetchone()
-            if not row:
-                return None
-            matched = False
-            if email and row["email"] and hmac.compare_digest(row["email"].lower(), email.lower()):
-                matched = True
-            if phone and row["phone"] and hmac.compare_digest(row["phone"], phone):
-                matched = True
-            if not matched:
-                return None
+            # Perform symmetric constant-time comparison and digest work before returning on ineligible/mismatched lookups
+            cand_email = str(row["email"] or "").lower() if row else ""
+            cand_phone = str(row["phone"] or "") if row else ""
+            email_ok = bool(email and row and cand_email) and hmac.compare_digest(cand_email, email.lower())
+            phone_ok = bool(phone and row and cand_phone) and hmac.compare_digest(cand_phone, phone)
             code = f"{secrets.randbelow(900000) + 100000}"
             tok_hash = hashlib.sha256(f"{username}:{code}".encode("utf-8")).hexdigest()
-            conn.execute(
-                "INSERT INTO password_reset_tokens (username, token_hash, expires_at, used, created_at) VALUES (?, ?, ?, 0, ?)",
-                (username, tok_hash, now + 600, now),
-            )
-            return code
+            matched = bool(row and (email_ok or phone_ok))
+            if matched:
+                # Keep at most one active recovery OTP per account to shrink guessing surface
+                conn.execute("UPDATE password_reset_tokens SET used = 1 WHERE username = ? AND used = 0", (username,))
+                conn.execute(
+                    "INSERT INTO password_reset_tokens (username, token_hash, expires_at, used, created_at) VALUES (?, ?, ?, 0, ?)",
+                    (username, tok_hash, now + 600, now),
+                )
+            if audit_ip is not None:
+                # Single-transaction anonymized audit write avoids double WAL commit timing skew between known and unknown lookups
+                conn.execute(
+                    "INSERT INTO audit_logs (actor, action, ip_address, status_code, created_at) VALUES (?, ?, ?, ?, ?)",
+                    ("recovery", "PASSWORD_RESET_REQUESTED", audit_ip, 200, now),
+                )
+            return code if matched else None
+
+    def invalidate_password_reset_tokens(self, username: str) -> int:
+        """Burn all active unused reset OTPs for an account (e.g., after repeated invalid OTP attempts)."""
+        with self._booking_lock:
+            with self._connect() as conn:
+                cur = conn.execute(
+                    "UPDATE password_reset_tokens SET used = 1 WHERE username = ? AND used = 0",
+                    (username,),
+                )
+                return int(cur.rowcount or 0)
 
     def reset_password_with_code(self, username: str, code: str, new_password: str) -> bool:
         """Consume a valid single-use reset OTP and rotate the user's scrypt password hash."""
