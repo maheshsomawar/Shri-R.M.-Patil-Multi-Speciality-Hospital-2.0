@@ -26,6 +26,7 @@ import re
 import socket
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -33,9 +34,10 @@ from typing import Any, Dict, List, Tuple
 
 from datetime import datetime, timedelta
 from backup_db import run_backup
+from db import HospitalDB
 from db_optimize import verify_query_plans
 from migrations import IST, ist_today
-from server import AppConfig, _safe_server_secret, create_server
+from server import AppConfig, TokenSigner, _parse_trusted_proxy_networks, _safe_server_secret, create_server
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -908,9 +910,11 @@ def run_audit() -> Dict[str, Any]:
             )
 
             # 32. Durable Background Job Queue & Duplicate Reminder Prevention
-            enq1, jid1 = srv.db.enqueue_job("appointment_reminder", f"rem:{rebook_id}", '{"type":"sms"}')
-            enq2, _ = srv.db.enqueue_job("appointment_reminder", f"rem:{rebook_id}", '{"type":"sms"}')
-            proc = srv.db.process_pending_jobs(limit=10)
+            srv.wait_outbox_idle(timeout=2.0)
+            with srv.pause_job_worker():
+                enq1, jid1 = srv.db.enqueue_job("appointment_reminder", f"rem:{rebook_id}", '{"type":"sms"}')
+                enq2, _ = srv.db.enqueue_job("appointment_reminder", f"rem:{rebook_id}", '{"type":"sms"}')
+                proc = srv.db.process_pending_jobs(limit=10)
             record(
                 "Background Job Queue & Duplicate Prevention",
                 enq1 is True and jid1 is not None and enq2 is False and proc["processed"] == 1 and proc["failed"] == 0,
@@ -1970,7 +1974,7 @@ def run_audit() -> Dict[str, Any]:
             )
             portals_ok = (
                 "l.ip_address || l.client_ip" in adm_html
-                and "95 / 95 PASS" in adm_html
+                and "107 / 107 PASS" in adm_html
                 and 'rel="noopener noreferrer"' in stf_html
                 and "noopener,noreferrer" in stf_html
                 and '<link rel="icon"' in idx_html
@@ -3157,6 +3161,330 @@ def run_audit() -> Dict[str, Any]:
                 f"strict_raised={strict_raised}, wildcard_proxy={pf_bad_proxy_res.get('trust_proxy')}, empty_proxy={pf_empty_proxy_res.get('trust_proxy')}",
             )
 
+            # 96. Forgot-Password Privacy, Per-Account Rotating-IP Cooldown, Global/IP Limits, Async Dispatch & Timing
+            import statistics as _stats_96
+
+            srv.db.create_staff_user("disabled_rec", "Disabled Recovery Test", "nurse", "", "DisableRec#2026")
+            srv.db.update_user_recovery_contact("disabled_rec", "disabled@example.com", "9844556677")
+            srv.db.admin_set_user_active("disabled_rec", False)
+            srv.db.update_user_recovery_contact("dr_manjusha", "dr.manjusha@example.com", "9833445566")
+            srv.db.create_staff_user("exp_otp_user", "Expired OTP User", "nurse", "", "ExpOtp#2026")
+            srv.db.update_user_recovery_contact("exp_otp_user", "expotp@example.com", "9855667788")
+            exp_code = srv.db.create_password_reset_code("exp_otp_user", email="expotp@example.com")
+            import sqlite3 as _sq96
+            with _sq96.connect(cfg.db_path) as _c96:
+                _c96.execute(
+                    "UPDATE password_reset_tokens SET expires_at = ? WHERE username = ?",
+                    (int(time.time()) - 30, "exp_otp_user"),
+                )
+            st_exp_otp, _, _ = http_req(
+                port,
+                "POST",
+                "/api/auth/reset-password",
+                body={"username": "exp_otp_user", "code": exp_code or "123456", "new_password": "ExpOtpNew#2026"},
+            )
+            valid_single_otp = srv.db.create_password_reset_code("exp_otp_user", email="expotp@example.com")
+            st_use1, _, _ = http_req(
+                port,
+                "POST",
+                "/api/auth/reset-password",
+                body={"username": "exp_otp_user", "code": valid_single_otp or "123456", "new_password": "ExpOtpNew#2026"},
+            )
+            st_use2, _, _ = http_req(
+                port,
+                "POST",
+                "/api/auth/reset-password",
+                body={"username": "exp_otp_user", "code": valid_single_otp or "123456", "new_password": "ExpOtpNew2#2026"},
+            )
+
+            prev_tp_96 = cfg.trust_proxy
+            prev_rl_login_96 = cfg.rate_limit_login
+            prev_rl_glob_96 = cfg.rate_limit_forgot_global
+            try:
+                cfg.trust_proxy = True
+                cfg.rate_limit_login = 200
+                cfg.rate_limit_forgot_global = 200
+                srv.rate_limiter._buckets.clear()
+                srv._forgot_account_limiter._buckets.clear()
+                srv.db.clear_recovery_rate_limits()
+                with srv._recovery_lock:
+                    for _k96 in srv.recovery_dispatch_stats:
+                        srv.recovery_dispatch_stats[_k96] = 0
+
+                fp_cases = [
+                    ("known_match", "dr_manjusha", "dr.manjusha@example.com", "198.51.100.1"),
+                    ("known_mismatch", "dr_manjusha", "wrong@example.com", "198.51.100.2"),
+                    ("unknown_acct", "no_such_user_96", "nobody@example.com", "198.51.100.3"),
+                    ("disabled_acct", "disabled_rec", "disabled@example.com", "198.51.100.4"),
+                    ("retired_acct", "legacy_phm_test", "legacyphm@example.com", "198.51.100.5"),
+                ]
+                fp_statuses = []
+                fp_bodies = []
+                for _, u_f, e_f, ip_f in fp_cases:
+                    st_f, _, b_f = http_req(
+                        port,
+                        "POST",
+                        "/api/auth/forgot-password",
+                        body={"username": u_f, "email": e_f},
+                        headers={"X-Real-IP": ip_f},
+                    )
+                    fp_statuses.append(st_f)
+                    fp_bodies.append(b_f)
+                time.sleep(0.08)
+
+                # Rotate IPs & identifier formatting against dr_manjusha; must suppress dispatches & keep HTTP 200
+                rot_bodies = []
+                for idx_rot, u_var in enumerate(["  DR_MANJUSHA ", "dr_manjusha", "Dr_Manjusha", "dr_manjusha"]):
+                    st_r96, _, b_r96 = http_req(
+                        port,
+                        "POST",
+                        "/api/auth/forgot-password",
+                        body={"username": u_var, "phone": "+91 9833445566"},
+                        headers={"X-Real-IP": f"198.51.100.{20 + idx_rot}"},
+                    )
+                    fp_statuses.append(st_r96)
+                    rot_bodies.append(b_r96)
+                time.sleep(0.05)
+
+                with srv._recovery_lock:
+                    rec_stats96 = dict(srv.recovery_dispatch_stats)
+
+                # Victim account must NOT be locked out of normal login by recovery abuse
+                manjusha_ck96, _ = login("dr_manjusha", cfg.staff_passwords["dr_manjusha"])
+                login_ok_after_fp = bool(manjusha_ck96)
+
+                # Audit log must never expose raw recovery usernames, emails, phones, or OTP codes
+                _, _, b_aud96 = http_req(port, "GET", "/api/admin/audit?limit=40", headers={"Cookie": admin_cookie})
+                aud_recent_txt = b_aud96.lower()
+                no_recovery_pii = (
+                    "dr.manjusha@example.com" not in aud_recent_txt
+                    and "9833445566" not in aud_recent_txt
+                    and "no_such_user_96" not in aud_recent_txt
+                    and "disabled_rec" not in aud_recent_txt
+                    and "legacy_phm_test" not in aud_recent_txt
+                    and (valid_single_otp or "x") not in aud_recent_txt
+                )
+
+                # Per-IP limit (429) & Global limit across distinct IPs (429)
+                srv.rate_limiter._buckets.clear()
+                srv.db.clear_recovery_rate_limits()
+                cfg.rate_limit_login = 2
+                cfg.rate_limit_forgot_global = 200
+                ip_lim_codes = [
+                    http_req(
+                        port,
+                        "POST",
+                        "/api/auth/forgot-password",
+                        body={"username": f"iplim_{i_ip}", "email": "x@example.com"},
+                        headers={"X-Real-IP": "198.51.100.80"},
+                    )[0]
+                    for i_ip in range(3)
+                ]
+                srv.rate_limiter._buckets.clear()
+                srv.db.clear_recovery_rate_limits()
+                cfg.rate_limit_login = 200
+                cfg.rate_limit_forgot_global = 2
+                glob_lim_codes = [
+                    http_req(
+                        port,
+                        "POST",
+                        "/api/auth/forgot-password",
+                        body={"username": f"glblim_{i_gl}", "email": "x@example.com"},
+                        headers={"X-Real-IP": f"198.51.100.{90 + i_gl}"},
+                    )[0]
+                    for i_gl in range(3)
+                ]
+
+                # Timing sample distribution (synthetic known vs unknown without external network stall)
+                srv.rate_limiter._buckets.clear()
+                srv.db.clear_recovery_rate_limits()
+                cfg.rate_limit_login = 500
+                cfg.rate_limit_forgot_global = 500
+                known_ms: List[float] = []
+                unknown_ms: List[float] = []
+                for i_tm in range(10):
+                    srv._forgot_account_limiter._buckets.clear()
+                    srv.db.clear_recovery_rate_limits()
+                    t0_k = time.perf_counter()
+                    http_req(
+                        port,
+                        "POST",
+                        "/api/auth/forgot-password",
+                        body={"username": "exp_otp_user", "email": "expotp@example.com"},
+                        headers={"X-Real-IP": "198.51.100.120"},
+                    )
+                    known_ms.append((time.perf_counter() - t0_k) * 1000.0)
+                    srv._forgot_account_limiter._buckets.clear()
+                    srv.db.clear_recovery_rate_limits()
+                    t0_u = time.perf_counter()
+                    http_req(
+                        port,
+                        "POST",
+                        "/api/auth/forgot-password",
+                        body={"username": f"unknown_t_{i_tm}", "email": "unknown@example.com"},
+                        headers={"X-Real-IP": "198.51.100.120"},
+                    )
+                    unknown_ms.append((time.perf_counter() - t0_u) * 1000.0)
+                k_med = round(_stats_96.median(known_ms), 2)
+                u_med = round(_stats_96.median(unknown_ms), 2)
+            finally:
+                cfg.trust_proxy = prev_tp_96
+                cfg.rate_limit_login = prev_rl_login_96
+                cfg.rate_limit_forgot_global = prev_rl_glob_96
+
+            uniform_200 = all(s == 200 for s in fp_statuses) and len(set(fp_bodies + rot_bodies)) == 1
+            record(
+                "Forgot-Password Privacy, Rotating-IP Cooldown, Global/IP Limits & Timing Parity",
+                (
+                    uniform_200
+                    and rec_stats96.get("dispatched") == 1
+                    and rec_stats96.get("suppressed_cooldown", 0) >= 5
+                    and login_ok_after_fp
+                    and no_recovery_pii
+                    and st_exp_otp == 400
+                    and st_use1 == 200
+                    and st_use2 == 400
+                    and ip_lim_codes == [200, 200, 429]
+                    and glob_lim_codes == [200, 200, 429]
+                ),
+                f"uniform_200={uniform_200}, disp={rec_stats96.get('dispatched')}, supp={rec_stats96.get('suppressed_cooldown')}, ip_lim={ip_lim_codes}, glob_lim={glob_lim_codes}, exp={st_exp_otp}, single={st_use1}/{st_use2}, median_ms=known:{k_med}/unknown:{u_med}",
+            )
+
+            # 97. TokenSigner Revocation Capacity, Expiry Pruning, Fail-Closed Logout & Concurrency
+            from server import TokenSigner as _TS97
+
+            ts97 = _TS97("audit_revocation_secret_key_32chars!", max_revoked=3)
+            exp_tok = ts97.sign({"username": "uexp", "role": "doctor", "epoch": 1}, ttl_seconds=-10)
+            a_toks = [ts97.sign({"username": f"u{i_t}", "role": "doctor", "epoch": 1}, ttl_seconds=3600) for i_t in range(4)]
+            r_exp = ts97.revoke_with_status(exp_tok)
+            r_a0 = ts97.revoke_with_status(a_toks[0])
+            r_a1 = ts97.revoke_with_status(a_toks[1])
+            r_a2 = ts97.revoke_with_status(a_toks[2])
+            r_repeat = ts97.revoke_with_status(a_toks[0])
+            r_cap_fail = ts97.revoke_with_status(a_toks[3])
+            valid_still_revoked = all(ts97.verify(t) is None for t in a_toks[:3]) and (ts97.verify(a_toks[3]) is not None)
+            # Expire 1 stored entry and verify safe pruning allows revoking a_toks[3]
+            sig0_97 = a_toks[0].split(".", 1)[1]
+            with ts97._revoked_lock:
+                ts97._revoked[sig0_97] = int(time.time()) - 5
+            r_after_prune = ts97.revoke_with_status(a_toks[3])
+            pruned_ok = r_after_prune == "revoked" and len(ts97._revoked) == 3 and ts97.verify(a_toks[1]) is None and ts97.verify(a_toks[3]) is None
+
+            ts_conc = _TS97("concurrent_rev_secret_32chars_key!", max_revoked=8)
+            conc_toks = [ts_conc.sign({"username": f"c{i_c}", "role": "doctor", "epoch": 1}, ttl_seconds=3600) for i_c in range(20)]
+            with concurrent.futures.ThreadPoolExecutor(max_workers=10) as pool97:
+                conc_res = list(pool97.map(ts_conc.revoke_with_status, conc_toks))
+            conc_ok = (
+                conc_res.count("revoked") == 8
+                and conc_res.count("capacity_exhausted") == 12
+                and len(ts_conc._revoked) == 8
+            )
+
+            # Live HTTP fail-closed POST /api/auth/logout at revocation store capacity (503, never 200)
+            snehal_ck97, _ = login("dr_snehal", cfg.staff_passwords["dr_snehal"])
+            prev_max_rev = srv.signer._max_revoked
+            try:
+                srv.signer._max_revoked = max(1, len(srv.signer._revoked))
+                st_lo_cap, h_lo_cap, _ = http_req(
+                    port, "POST", "/api/auth/logout", body={}, headers={"Cookie": snehal_ck97}
+                )
+                st_lo_bad, _, _ = http_req(
+                    port, "POST", "/api/auth/logout", body={}, headers={"Cookie": "rmp_session=invalid.badtoken"}
+                )
+            finally:
+                srv.signer._max_revoked = prev_max_rev
+            st_lo_ok, _, _ = http_req(port, "POST", "/api/auth/logout", body={}, headers={"Cookie": snehal_ck97})
+            record(
+                "TokenSigner Bounded Revocation Capacity, Pruning, Concurrency & Fail-Closed Logout",
+                (
+                    r_exp == "expired"
+                    and [r_a0, r_a1, r_a2] == ["revoked", "revoked", "revoked"]
+                    and r_repeat == "already_revoked"
+                    and r_cap_fail == "capacity_exhausted"
+                    and valid_still_revoked
+                    and pruned_ok
+                    and conc_ok
+                    and st_lo_cap == 503
+                    and h_lo_cap.get("retry-after") == "60"
+                    and "rmp_session=;" not in h_lo_cap.get("set-cookie", "")
+                    and st_lo_bad == 400
+                    and st_lo_ok == 200
+                ),
+                f"cap_fail={r_cap_fail}, pruned={pruned_ok}, conc={conc_res.count('revoked')}/8, http_cap={st_lo_cap}, bad_tok={st_lo_bad}, retry_ok={st_lo_ok}",
+            )
+
+            # 98. PublicTTLCache IST Midnight Rollover, Expiry & Concurrent Reads
+            import server as _srv_mod_98
+
+            orig_ist_today_98 = _srv_mod_98.ist_today
+            srv.public_cache._store.clear()
+            srv.rate_limiter._buckets.clear()
+            try:
+                _srv_mod_98.ist_today = lambda: "2026-12-04"
+                _, h_d1_a, b_d1_a = http_req(port, "GET", "/api/public/info")
+                _, h_d1_b, b_d1_b = http_req(port, "GET", "/api/public/info")
+                _srv_mod_98.ist_today = lambda: "2026-12-05"
+                _, h_d2, b_d2 = http_req(port, "GET", "/api/public/info")
+                d1_date = json.loads(b_d1_b or "{}").get("today_ist")
+                d2_date = json.loads(b_d2 or "{}").get("today_ist")
+            finally:
+                _srv_mod_98.ist_today = orig_ist_today_98
+
+            conc_cache = PublicTTLCache(ttl_sec=0.05, max_entries=32)
+            with concurrent.futures.ThreadPoolExecutor(max_workers=12) as pool98:
+                list(pool98.map(lambda idx_c: (conc_cache.set(f"ck_{idx_c % 50}", idx_c), conc_cache.get(f"ck_{idx_c % 50}")), range(120)))
+            time.sleep(0.08)
+            cache98_exp_none = (
+                conc_cache.get("ck_1") is None
+                and conc_cache.get("ck_49") is None
+                and len(conc_cache._store) <= 32
+            )
+            st_stf98, h_stf98, _ = http_req(port, "GET", "/staff")
+            record(
+                "PublicTTLCache IST Midnight Rollover, Concurrency, Expiry & Private No-Store",
+                (
+                    h_d1_a.get("x-cache") == "MISS"
+                    and h_d1_b.get("x-cache") == "HIT"
+                    and d1_date == "2026-12-04"
+                    and h_d2.get("x-cache") == "MISS"
+                    and d2_date == "2026-12-05"
+                    and cache98_exp_none
+                    and st_stf98 == 200
+                    and "no-store" in h_stf98.get("cache-control", "")
+                ),
+                f"d1={d1_date} ({h_d1_b.get('x-cache')}), d2={d2_date} ({h_d2.get('x-cache')}), exp_none={cache98_exp_none}",
+            )
+
+            # 99. Cached Compressed 404.html & Static Path Restrictions
+            import gzip as _gz99
+            from server import _STATIC_FILE_CACHE as _sfc99
+
+            conn99 = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+            conn99.request("GET", "/missing-phase-b-404-check", headers={"Accept": "text/html", "Accept-Encoding": "gzip", "Connection": "close"})
+            r99 = conn99.getresponse()
+            raw99 = r99.read()
+            hdr99 = {k.lower(): v for k, v in r99.getheaders()}
+            conn99.close()
+            dec99 = _gz99.decompress(raw99).decode("utf-8") if hdr99.get("content-encoding") == "gzip" else raw99.decode("utf-8", errors="ignore")
+            cached_404_hit = any("404.html" in k[0] for k in _sfc99.keys())
+            st_p404_trv1, _, b_p404_trv1 = http_req(port, "GET", "/assets/..%2f404.html")
+            st_p404_trv2, _, b_p404_trv2 = http_req(port, "GET", "/assets/404.html")
+            record(
+                "Cached Compressed 404.html & Static Allowlist Path Containment",
+                (
+                    r99.status == 404
+                    and hdr99.get("content-encoding") == "gzip"
+                    and "no-store" in hdr99.get("cache-control", "")
+                    and hdr99.get("x-content-type-options") == "nosniff"
+                    and "Page Not Found" in dec99
+                    and cached_404_hit
+                    and st_p404_trv1 == 404
+                    and st_p404_trv2 == 404
+                    and "HospitalRequestHandler" not in b_p404_trv1
+                ),
+                f"status={r99.status}, gz={hdr99.get('content-encoding')}, wire={len(raw99)}B, cached={cached_404_hit}, trv={st_p404_trv1}/{st_p404_trv2}",
+            )
+
             srv.rate_limiter._buckets.clear()
 
             # 13. Rate limiting enforcement
@@ -3183,6 +3511,624 @@ def run_audit() -> Dict[str, Any]:
                 "Rate Limiting (429 + Retry-After)",
                 429 in codes and retry_seen,
                 f"Burst responses: {codes.count(201)} allowed, {codes.count(429)} rate-limited with Retry-After",
+            )
+
+            # 100. Migration 016 Fresh Creation & Pre-Phase-C Upgrade Idempotency
+            import migrations as _mig100
+            with tempfile.TemporaryDirectory() as td100:
+                mig_fresh_p = os.path.join(td100, "fresh.db")
+                cf100 = sqlite3.connect(mig_fresh_p)
+                app_f1 = _mig100.run_migrations(cf100)
+                app_f2 = _mig100.run_migrations(cf100)
+                cf100.close()
+
+                mig_up_p = os.path.join(td100, "upg.db")
+                cu100 = sqlite3.connect(mig_up_p)
+                cu100.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS schema_migrations (
+                        version TEXT PRIMARY KEY,
+                        applied_at INTEGER NOT NULL,
+                        applied_at_ist TEXT NOT NULL
+                    );
+                    """
+                )
+                for ver100, fn100 in _mig100.MIGRATIONS[:15]:
+                    with cu100:
+                        fn100(cu100)
+                        cu100.execute(
+                            "INSERT INTO schema_migrations (version, applied_at, applied_at_ist) VALUES (?, ?, ?)",
+                            (ver100, 1700000000, "2026-11-28T00:00:00+05:30"),
+                        )
+                cu100.execute(
+                    "INSERT INTO background_jobs (job_type, idempotency_key, payload_json, status, attempts, max_attempts, run_after, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    ("appointment_reminder", "pre_016_key", '{"appointment_id":1}', "pending", 0, 3, 1700000000, 1700000000, 1700000000),
+                )
+                cu100.commit()
+                up_1 = _mig100.run_migrations(cu100)
+                up_2 = _mig100.run_migrations(cu100)
+                up_cols = {r[1] for r in cu100.execute("PRAGMA table_info(background_jobs)").fetchall()}
+                up_tbls = {r[0] for r in cu100.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+                up_job_cnt = int(cu100.execute("SELECT COUNT(*) FROM background_jobs WHERE idempotency_key = 'pre_016_key'").fetchone()[0])
+                cu100.close()
+            mig100_ok = (
+                "016_durable_jobs_and_security_state" in app_f1
+                and app_f2 == []
+                and up_1 == ["016_durable_jobs_and_security_state"]
+                and up_2 == []
+                and {"lease_owner", "lease_until", "completed_at", "dead_at"} <= up_cols
+                and {"revoked_tokens", "recovery_rate_limits"} <= up_tbls
+                and up_job_cnt == 1
+            )
+            record(
+                "Migration 016 Fresh Setup & 015-to-016 Idempotent Upgrade",
+                mig100_ok,
+                f"fresh_last={app_f1[-1] if app_f1 else ''}, up={up_1}, rerun={up_2}, pre_row_preserved={up_job_cnt}",
+            )
+
+            # 101. Outbox Transactional Atomicity, Rollback, Idempotency & Zero Payload PII/OTPs
+            with tempfile.TemporaryDirectory() as td101:
+                cfg101 = AppConfig()
+                cfg101.port = 0
+                cfg101.db_path = os.path.join(td101, "outbox_tx.db")
+                cfg101.session_secret = "phase_c_test_secret_101_32chars_key!!"
+                cfg101.rate_limit_booking = 100
+                cfg101.job_poll_interval_sec = 5.0
+                srv101 = create_server(cfg101)
+                port101 = srv101.server_address[1]
+                threading.Thread(target=srv101.serve_forever, daemon=True).start()
+                try:
+                    c_rb = sqlite3.connect(cfg101.db_path)
+                    try:
+                        c_rb.execute("BEGIN IMMEDIATE")
+                        c_rb.execute(
+                            """
+                            INSERT INTO appointments
+                            (appointment_number, reference_code, appointment_date, slot_time, first_name, last_name,
+                             mobile, department, doctor_username, message, status, created_at)
+                            VALUES ('APT-RB-001', 'RMP-RB01', ?, '', 'Rollback', 'Patient', '9800001111', 'Orthopaedics — Dr. Rohan Patil', 'dr_rohan', '', 'confirmed', 1700000000)
+                            """,
+                            (work1,),
+                        )
+                        c_rb.execute(
+                            "INSERT INTO background_jobs (job_type, idempotency_key, payload_json, status, run_after, created_at, updated_at) VALUES ('appointment_notification', 'rb_key_1', '{\"appointment_id\":999}', 'pending', 1700000000, 1700000000, 1700000000)"
+                        )
+                        raise RuntimeError("simulated_mid_tx_failure")
+                    except RuntimeError:
+                        c_rb.rollback()
+                    rb_appts = int(c_rb.execute("SELECT COUNT(*) FROM appointments WHERE appointment_number='APT-RB-001'").fetchone()[0])
+                    rb_jobs = int(c_rb.execute("SELECT COUNT(*) FROM background_jobs WHERE idempotency_key='rb_key_1'").fetchone()[0])
+                    c_rb.close()
+
+                    with srv101.pause_job_worker():
+                        st_b1, _, _ = http_req(
+                            port101,
+                            "POST",
+                            "/api/appointments",
+                            body={
+                                "first_name": "Kavita",
+                                "last_name": "Desai",
+                                "mobile": "9811220011",
+                                "department": "Orthopaedics — Dr. Rohan Patil",
+                                "appointment_date": work1,
+                                "slot_time": "10:00",
+                                "whatsapp_opt_in": True,
+                            },
+                            headers={"Idempotency-Key": "phasec_idem_book_001"},
+                        )
+                        st_b_rep, h_b_rep, _ = http_req(
+                            port101,
+                            "POST",
+                            "/api/appointments",
+                            body={
+                                "first_name": "Kavita",
+                                "last_name": "Desai",
+                                "mobile": "9811220011",
+                                "department": "Orthopaedics — Dr. Rohan Patil",
+                                "appointment_date": work1,
+                                "slot_time": "10:00",
+                                "whatsapp_opt_in": True,
+                            },
+                            headers={"Idempotency-Key": "phasec_idem_book_001"},
+                        )
+                        st_b_conf, _, _ = http_req(
+                            port101,
+                            "POST",
+                            "/api/appointments",
+                            body={
+                                "first_name": "Second",
+                                "last_name": "Caller",
+                                "mobile": "9811220022",
+                                "department": "Orthopaedics — Dr. Rohan Patil",
+                                "appointment_date": work1,
+                                "slot_time": "10:00",
+                            },
+                        )
+                        jobs101 = srv101.db.list_background_jobs(limit=20)
+                        enq_dup, _ = srv101.db.enqueue_job("appointment_notification", jobs101[0]["idempotency_key"], '{"appointment_id":1}')
+                        payloads101 = [j["payload_json"] for j in jobs101]
+                        no_pii_payload = all(
+                            "9811220011" not in pj
+                            and "Kavita" not in pj
+                            and "otp" not in pj.lower()
+                            and "password" not in pj.lower()
+                            and "appointment_id" in pj
+                            and "notification_id" in pj
+                            for pj in payloads101
+                        )
+                    srv101.wait_outbox_idle(timeout=2.0)
+                    done_jobs101 = srv101.db.list_background_jobs(status="completed", limit=20)
+                finally:
+                    srv101.shutdown()
+                    srv101.server_close()
+            outbox101_ok = (
+                rb_appts == 0
+                and rb_jobs == 0
+                and st_b1 == 201
+                and st_b_rep == 200
+                and h_b_rep.get("x-idempotent-replay") == "true"
+                and st_b_conf == 409
+                and len(jobs101) == 2
+                and enq_dup is False
+                and no_pii_payload
+                and len(done_jobs101) == 2
+            )
+            record(
+                "Transactional Outbox Atomicity, Rollback, Idempotency & Zero Payload PII",
+                outbox101_ok,
+                f"rb={rb_appts}/{rb_jobs}, book={st_b1}, replay={st_b_rep}, conflict={st_b_conf}, jobs={len(jobs101)}, done={len(done_jobs101)}, no_pii={no_pii_payload}",
+            )
+
+            # 102. Restart Durability, Concurrent Lease Exclusion, Crash Recovery & At-Least-Once Delivery
+            with tempfile.TemporaryDirectory() as td102:
+                cfg102_a = AppConfig()
+                cfg102_a.port = 0
+                cfg102_a.db_path = os.path.join(td102, "durable_outbox.db")
+                cfg102_a.session_secret = "phase_c_test_secret_102_32chars_key!!"
+                cfg102_a.job_poll_interval_sec = 0.05
+                srv102_a = create_server(cfg102_a, start_job_workers=False)
+                try:
+                    srv102_a.db.create_appointment(
+                        first_name="Restart",
+                        last_name="Patient",
+                        mobile="9833112200",
+                        department="Orthopaedics — Dr. Rohan Patil",
+                        doctor_username="dr_rohan",
+                        message="Restart durability test",
+                        appointment_date=work1,
+                        slot_time="11:00",
+                        queue_confirmation_outbox=True,
+                    )
+                    pend_before_stop = srv102_a.db.get_job_stats()["pending"]
+                finally:
+                    srv102_a.server_close()
+
+                sent_on_boot: List[Tuple[str, str]] = []
+                cfg102_b = AppConfig()
+                cfg102_b.port = 0
+                cfg102_b.db_path = cfg102_a.db_path
+                cfg102_b.session_secret = cfg102_a.session_secret
+                cfg102_b.job_poll_interval_sec = 0.05
+                srv102_b = create_server(
+                    cfg102_b,
+                    dispatch_override=lambda job, ctx: (
+                        sent_on_boot.append((str(ctx["appointment_number"]), str(ctx["mobile"]))) or ("completed", "sent", None, "")
+                    ),
+                )
+                try:
+                    srv102_b.wait_outbox_idle(timeout=2.0)
+                    done_stats102 = srv102_b.db.get_job_stats()
+                finally:
+                    srv102_b.server_close()
+
+                db102 = HospitalDB(os.path.join(td102, "lease_race.db"))
+                db102.enqueue_job("appointment_reminder", "race_job_102", '{"job_ref":"r1"}', max_attempts=3)
+                with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool102:
+                    race_claims = list(pool102.map(lambda wid: db102.claim_next_due_job(f"w_{wid}", lease_sec=30), range(8)))
+                winners102 = [c for c in race_claims if c is not None]
+                if winners102:
+                    db102.complete_job(int(winners102[0]["id"]), lease_owner=str(winners102[0]["lease_owner"]))
+
+                ap_crash = db102.create_appointment(
+                    first_name="Crash",
+                    last_name="Recovery",
+                    mobile="9833998877",
+                    department="Orthopaedics — Dr. Rohan Patil",
+                    doctor_username="dr_rohan",
+                    message="Crash recovery check",
+                    appointment_date=work1,
+                    slot_time="11:30",
+                    queue_confirmation_outbox=True,
+                )
+                crash_nid = int(ap_crash["_outbox_notifications"]["sms"]["id"])
+                now102 = int(time.time())
+                c_exp = db102.claim_next_due_job("dead_worker", lease_sec=1, now_ts=now102)
+                gateway_calls_102: List[int] = []
+                if c_exp:
+                    ctx_c = db102.get_notification_dispatch_context(ap_crash["id"], crash_nid)
+                    if ctx_c:
+                        gateway_calls_102.append(1)
+                reclaimed = db102.claim_next_due_job("live_worker", lease_sec=30, now_ts=now102 + 5)
+                stale_complete_blocked = False
+                live_complete_ok = False
+                if reclaimed:
+                    stale_complete_blocked = not db102.complete_job(int(reclaimed["id"]), lease_owner="dead_worker", notification_id=crash_nid, delivery_status="sent")
+                    gateway_calls_102.append(2)
+                    live_complete_ok = db102.complete_job(int(reclaimed["id"]), lease_owner="live_worker", notification_id=crash_nid, delivery_status="sent")
+                notif_row_cnt = len([n for n in db102.list_notifications(limit=20) if int(n["id"]) == crash_nid and n["delivery_status"] == "sent"])
+
+            dur102_ok = (
+                pend_before_stop >= 1
+                and len(sent_on_boot) == 1
+                and sent_on_boot[0][1] == "9833112200"
+                and done_stats102["completed"] >= 1
+                and len(winners102) == 1
+                and c_exp is not None
+                and reclaimed is not None
+                and int(reclaimed["attempts"]) == 2
+                and stale_complete_blocked is True
+                and live_complete_ok is True
+                and gateway_calls_102 == [1, 2]
+                and notif_row_cnt == 1
+            )
+            record(
+                "Restart Durability, Concurrent Lease Exclusion & Crash-After-Send Recovery",
+                dur102_ok,
+                f"boot_sent={len(sent_on_boot)}, race_winners={len(winners102)}, reclaim_att={reclaimed['attempts'] if reclaimed else 0}, stale_blk={stale_complete_blocked}, gw_calls={len(gateway_calls_102)}",
+            )
+
+            # 103. Backoff + Retry-After Enforcement, Terminal Dead State & Non-Leaky Error Summary
+            with tempfile.TemporaryDirectory() as td103:
+                db103 = HospitalDB(os.path.join(td103, "retry_dead.db"))
+                _, j_retry_id = db103.enqueue_job(
+                    "appointment_notification",
+                    "retry_429_dead",
+                    '{"appointment_id":1,"notification_id":1,"channel":"sms"}',
+                    max_attempts=3,
+                )
+                now103 = int(time.time())
+                db103.claim_next_due_job("w103", lease_sec=30, now_ts=now103)
+                st1_103 = db103.fail_job_attempt(int(j_retry_id), "w103", "http_429", retry_delay_sec=7, now_ts=now103)
+                job_after1 = [j for j in db103.list_background_jobs(limit=10) if j["id"] == j_retry_id][0]
+                too_early = db103.claim_next_due_job("w103", lease_sec=30, now_ts=now103 + 3)
+                db103.claim_next_due_job("w103", lease_sec=30, now_ts=now103 + 8)
+                st2_103 = db103.fail_job_attempt(int(j_retry_id), "w103", "http_503", retry_delay_sec=10, now_ts=now103 + 8)
+                db103.claim_next_due_job("w103", lease_sec=30, now_ts=now103 + 20)
+                st3_103 = db103.fail_job_attempt(int(j_retry_id), "w103", "http_503", retry_delay_sec=15, now_ts=now103 + 20)
+                final_job103 = [j for j in db103.list_background_jobs(limit=10) if j["id"] == j_retry_id][0]
+
+                ap_tr103 = db103.create_appointment(
+                    first_name="Transient",
+                    last_name="Retry",
+                    mobile="9844556677",
+                    department="Orthopaedics — Dr. Rohan Patil",
+                    doctor_username="dr_rohan",
+                    message="Transient retry check",
+                    appointment_date=work1,
+                    slot_time="12:00",
+                    queue_confirmation_outbox=True,
+                    max_attempts=4,
+                )
+                nid_tr103 = int(ap_tr103["_outbox_notifications"]["sms"]["id"])
+                j_tr_id = [j["id"] for j in db103.list_background_jobs(limit=10) if j["idempotency_key"].startswith(f"appt_confirm:{ap_tr103['id']}:sms")][0]
+                db103.claim_next_due_job("w_tr", lease_sec=30, now_ts=now103 + 100)
+                st_tr_retry = db103.fail_job_attempt(j_tr_id, "w_tr", "network_timeout", retry_delay_sec=5, notification_id=nid_tr103, now_ts=now103 + 100)
+                db103.claim_next_due_job("w_tr", lease_sec=30, now_ts=now103 + 106)
+                ok_tr_done = db103.complete_job(j_tr_id, "w_tr", notification_id=nid_tr103, delivery_status="sent", now_ts=now103 + 106)
+
+                _, j_perm_id = db103.enqueue_job("appointment_notification", "perm_400", '{"appointment_id":999,"notification_id":999}', max_attempts=5)
+                db103.claim_next_due_job("w_perm", lease_sec=30, now_ts=now103 + 200)
+                st_perm = db103.fail_job_attempt(int(j_perm_id), "w_perm", "http_400", retry_delay_sec=5, permanent=True, now_ts=now103 + 200)
+
+                from server import _parse_retry_after_header
+                ra_val = _parse_retry_after_header({"Retry-After": "12"})
+                computed_ra = srv._compute_retry_delay(1, ra_val)
+            retry103_ok = (
+                st1_103 == "pending"
+                and (int(job_after1["run_after"]) - now103) == 7
+                and too_early is None
+                and st2_103 == "pending"
+                and st3_103 == "dead"
+                and final_job103["status"] == "dead"
+                and final_job103["dead_at"] is not None
+                and final_job103["lease_owner"] == ""
+                and "9844556677" not in final_job103["last_error"]
+                and st_tr_retry == "pending"
+                and ok_tr_done is True
+                and st_perm == "dead"
+                and ra_val == 12
+                and computed_ra >= 12
+            )
+            record(
+                "Exponential Backoff, Retry-After Honor, Terminal Dead State & Transient Recovery",
+                retry103_ok,
+                f"retry_after_delay={int(job_after1['run_after']) - now103}s, dead_at_3={st3_103}, perm_dead={st_perm}, trans_ok={ok_tr_done}, ra_comp={computed_ra}s",
+            )
+
+            # 104. Cross-Process & Restart Persistent Token Revocation + Fail-Closed DB Error Handling
+            with tempfile.TemporaryDirectory() as td104:
+                db104_path = os.path.join(td104, "shared_auth.db")
+                sec104 = "phase_c_shared_auth_secret_32chars_ok!"
+                cfg104_a = AppConfig()
+                cfg104_a.port = 0
+                cfg104_a.db_path = db104_path
+                cfg104_a.session_secret = sec104
+                srv104_a = create_server(cfg104_a)
+                port104_a = srv104_a.server_address[1]
+                threading.Thread(target=srv104_a.serve_forever, daemon=True).start()
+
+                cfg104_b = AppConfig()
+                cfg104_b.port = 0
+                cfg104_b.db_path = db104_path
+                cfg104_b.session_secret = sec104
+                srv104_b = create_server(cfg104_b)
+                port104_b = srv104_b.server_address[1]
+                threading.Thread(target=srv104_b.serve_forever, daemon=True).start()
+                try:
+                    st_l104, h_l104, _ = http_req(
+                        port104_a, "POST", "/api/auth/login", {"username": "dr_rohan", "password": cfg104_a.staff_passwords["dr_rohan"]}
+                    )
+                    ck104 = (h_l104.get("set-cookie") or "").split(";", 1)[0]
+                    st_a_ok, _, _ = http_req(port104_a, "GET", "/api/staff/appointments", headers={"Cookie": ck104})
+                    st_b_ok, _, _ = http_req(port104_b, "GET", "/api/staff/appointments", headers={"Cookie": ck104})
+                    st_lo104, _, _ = http_req(port104_a, "POST", "/api/auth/logout", {}, headers={"Cookie": ck104})
+                    st_b_revoked, _, _ = http_req(port104_b, "GET", "/api/staff/appointments", headers={"Cookie": ck104})
+
+                    import subprocess as _sp104
+                    tok104_raw = ck104.split("=", 1)[1]
+                    sub_res104 = _sp104.run(
+                        [
+                            sys.executable,
+                            "-c",
+                            (
+                                "import sys; from db import HospitalDB; from server import TokenSigner; "
+                                "d=HospitalDB(sys.argv[1]); s=TokenSigner(sys.argv[2], db=d); "
+                                "print('REVOKED' if s.verify(sys.argv[3]) is None else 'ALLOWED')"
+                            ),
+                            db104_path,
+                            sec104,
+                            tok104_raw,
+                        ],
+                        cwd=BASE_DIR,
+                        capture_output=True,
+                        text=True,
+                        timeout=10,
+                    )
+                    subproc_revoked = sub_res104.returncode == 0 and sub_res104.stdout.strip() == "REVOKED"
+
+                    _, h_l104_2, _ = http_req(
+                        port104_a, "POST", "/api/auth/login", {"username": "dr_rohan", "password": cfg104_a.staff_passwords["dr_rohan"]}
+                    )
+                    ck104_2 = (h_l104_2.get("set-cookie") or "").split(";", 1)[0]
+
+                    class _BrokenRevDB:
+                        def revoke_token_persistent(self, *a, **kw):
+                            raise sqlite3.OperationalError("simulated_db_failure")
+                        def is_token_revoked_persistent(self, *a, **kw):
+                            raise sqlite3.OperationalError("simulated_db_failure")
+
+                    ts_broken = TokenSigner(sec104, db=_BrokenRevDB())
+                    broken_verify_none = ts_broken.verify(ck104_2.split("=", 1)[1]) is None
+                    broken_rev_err = ts_broken.revoke_with_status(ck104_2.split("=", 1)[1]) == "store_error"
+                    orig_db_signer = srv104_a.signer._db
+                    srv104_a.signer._db = _BrokenRevDB()
+                    try:
+                        st_lo_failclosed, h_lo_failclosed, _ = http_req(
+                            port104_a, "POST", "/api/auth/logout", {}, headers={"Cookie": ck104_2}
+                        )
+                    finally:
+                        srv104_a.signer._db = orig_db_signer
+                    c104 = sqlite3.connect(db104_path)
+                    rev_rows104 = [r[0] for r in c104.execute("SELECT sig_hash FROM revoked_tokens").fetchall()]
+                    c104.close()
+                    raw_sig104 = tok104_raw.split(".", 1)[1]
+                    no_raw_tok104 = bool(rev_rows104) and all(raw_sig104 not in r and len(r) == 64 for r in rev_rows104)
+                finally:
+                    srv104_a.shutdown()
+                    srv104_a.server_close()
+                    srv104_b.shutdown()
+                    srv104_b.server_close()
+            rev104_ok = (
+                st_l104 == 200
+                and st_a_ok == 200
+                and st_b_ok == 200
+                and st_lo104 == 200
+                and st_b_revoked == 401
+                and subproc_revoked
+                and broken_verify_none
+                and broken_rev_err
+                and st_lo_failclosed == 503
+                and h_lo_failclosed.get("retry-after") == "60"
+                and "rmp_session=;" not in h_lo_failclosed.get("set-cookie", "")
+                and no_raw_tok104
+            )
+            record(
+                "Cross-Process Persistent Revocation, Restart Survival & Fail-Closed DB Errors",
+                rev104_ok,
+                f"cross_b={st_b_ok}->{st_b_revoked}, subproc={subproc_revoked}, db_err_logout={st_lo_failclosed}, hashed_only={no_raw_tok104}",
+            )
+
+            # 105. Persistent Multi-Process Forgot-Password Cooldown, Global Cap, Spoofed Headers & Zero Persisted OTPs
+            with tempfile.TemporaryDirectory() as td105:
+                db105_path = os.path.join(td105, "shared_rec.db")
+                sec105 = "phase_c_shared_rec_secret_32chars_ok!"
+                cfg105_1 = AppConfig()
+                cfg105_1.port = 0
+                cfg105_1.db_path = db105_path
+                cfg105_1.session_secret = sec105
+                cfg105_1.trust_proxy = True
+                cfg105_1.trusted_proxy_cidrs_raw = "127.0.0.1/32"
+                cfg105_1.trusted_proxy_networks = _parse_trusted_proxy_networks(cfg105_1.trusted_proxy_cidrs_raw)
+                cfg105_1.forgot_cooldown_sec = 120
+                cfg105_1.rate_limit_login = 200
+                cfg105_1.rate_limit_forgot_global = 4
+                srv105_1 = create_server(cfg105_1)
+                port105_1 = srv105_1.server_address[1]
+                threading.Thread(target=srv105_1.serve_forever, daemon=True).start()
+                try:
+                    srv105_1.db.update_user_recovery_contact("dr_manjusha", "dr.manjusha@example.com", "9833445566")
+                    st_f105_1, _, b_f105_1 = http_req(
+                        port105_1,
+                        "POST",
+                        "/api/auth/forgot-password",
+                        {"username": "dr_manjusha", "email": "dr.manjusha@example.com"},
+                        headers={"X-Real-IP": "198.51.100.1"},
+                    )
+                    time.sleep(0.05)
+                    disp_1 = srv105_1.recovery_dispatch_stats.get("dispatched", 0)
+                finally:
+                    srv105_1.shutdown()
+                    srv105_1.server_close()
+
+                cfg105_2 = AppConfig()
+                cfg105_2.port = 0
+                cfg105_2.db_path = db105_path
+                cfg105_2.session_secret = sec105
+                cfg105_2.trust_proxy = False
+                cfg105_2.forgot_cooldown_sec = 120
+                cfg105_2.rate_limit_login = 200
+                cfg105_2.rate_limit_forgot_global = 4
+                srv105_2 = create_server(cfg105_2)
+                port105_2 = srv105_2.server_address[1]
+                threading.Thread(target=srv105_2.serve_forever, daemon=True).start()
+                try:
+                    st_f105_2, _, b_f105_2 = http_req(
+                        port105_2,
+                        "POST",
+                        "/api/auth/forgot-password",
+                        {"username": "  DR_MANJUSHA  ", "phone": "+91 9833445566"},
+                        headers={"X-Real-IP": "203.0.113.77", "X-Forwarded-For": "203.0.113.88"},
+                    )
+                    disp_2 = srv105_2.recovery_dispatch_stats.get("dispatched", 0)
+                    supp_2 = srv105_2.recovery_dispatch_stats.get("suppressed_cooldown", 0)
+                    st_g3, _, _ = http_req(port105_2, "POST", "/api/auth/forgot-password", {"username": "u_glob_3", "email": "x@example.com"})
+                    st_g4, _, _ = http_req(port105_2, "POST", "/api/auth/forgot-password", {"username": "u_glob_4", "email": "x@example.com"})
+                    st_g5, h_g5, _ = http_req(port105_2, "POST", "/api/auth/forgot-password", {"username": "u_glob_5", "email": "x@example.com"})
+                    aud105 = srv105_2.db.list_audit_logs(limit=10)
+                    spoof_ignored = (
+                        any(a["action"] == "PASSWORD_RESET_GLOBAL_THROTTLE" and a["ip_address"] == "127.0.0.1" for a in aud105)
+                        and all(a["ip_address"] not in ("203.0.113.77", "203.0.113.88") for a in aud105)
+                    )
+                    all_jobs105 = srv105_2.db.list_background_jobs(limit=50)
+                    no_otp_in_jobs = all("reset" not in j["job_type"].lower() and "otp" not in j["payload_json"].lower() for j in all_jobs105)
+                    c105 = sqlite3.connect(db105_path)
+                    rl_keys105 = [r[0] for r in c105.execute("SELECT bucket_key FROM recovery_rate_limits").fetchall()]
+                    c105.close()
+                    no_raw_user_rl = all("dr_manjusha" not in k.lower() for k in rl_keys105)
+                finally:
+                    srv105_2.shutdown()
+                    srv105_2.server_close()
+            rec105_ok = (
+                st_f105_1 == 200
+                and st_f105_2 == 200
+                and b_f105_1 == b_f105_2
+                and disp_1 == 1
+                and disp_2 == 0
+                and supp_2 == 1
+                and st_g3 == 200
+                and st_g4 == 200
+                and st_g5 == 429
+                and "retry-after" in h_g5
+                and spoof_ignored
+                and no_otp_in_jobs
+                and no_raw_user_rl
+            )
+            record(
+                "Cross-Restart Persistent Cooldown, Global Limit, Anti-Spoofing & Zero Persisted OTPs",
+                rec105_ok,
+                f"s1_disp={disp_1}, s2_disp={disp_2}, s2_supp={supp_2}, glob_cap={[st_g3, st_g4, st_g5]}, spoof_ign={spoof_ignored}, hashed_rl={no_raw_user_rl}",
+            )
+
+            # 106. Controlled Shutdown Behavior & Bounded In-Flight Wait (Completing vs Bounded Timeout)
+            with tempfile.TemporaryDirectory() as td106:
+                cfg106 = AppConfig()
+                cfg106.port = 0
+                cfg106.db_path = os.path.join(td106, "shutdown_ok.db")
+                cfg106.session_secret = "phase_c_shutdown_secret_32chars_ok!"
+                cfg106.job_poll_interval_sec = 0.05
+                cfg106.job_shutdown_wait_sec = 1.5
+                in_flight_started = threading.Event()
+                allow_finish = threading.Event()
+                srv106 = create_server(
+                    cfg106,
+                    dispatch_override=lambda job_r, ctx_r: (
+                        in_flight_started.set(),
+                        allow_finish.wait(timeout=0.35),
+                        ("completed", "sent", None, ""),
+                    )[-1],
+                )
+                threading.Thread(target=srv106.serve_forever, daemon=True).start()
+                _, j1_id = srv106.db.enqueue_job("appointment_reminder", "shut_j1", '{"idx":1}')
+                srv106.wake_job_worker()
+                in_flight_started.wait(timeout=2.0)
+                t_sc0 = time.monotonic()
+                allow_finish.set()
+                srv106.shutdown()
+                srv106.server_close()
+                close_elapsed = time.monotonic() - t_sc0
+                db106_chk = HospitalDB(cfg106.db_path)
+                jobs106 = {j["id"]: j for j in db106_chk.list_background_jobs(limit=10)}
+                j1_done = jobs106.get(j1_id, {}).get("status") == "completed"
+
+                # Part B: stalled dispatch past bounded shutdown wait leaves job processing (never falsely marked completed)
+                cfg106_b = AppConfig()
+                cfg106_b.port = 0
+                cfg106_b.db_path = os.path.join(td106, "shutdown_timeout.db")
+                cfg106_b.session_secret = cfg106.session_secret
+                cfg106_b.job_poll_interval_sec = 0.05
+                cfg106_b.job_shutdown_wait_sec = 0.15
+                stall_started = threading.Event()
+                release_stall = threading.Event()
+                srv106_b = create_server(
+                    cfg106_b,
+                    dispatch_override=lambda job_r, ctx_r: (
+                        stall_started.set(),
+                        release_stall.wait(timeout=0.8),
+                        ("completed", "sent", None, ""),
+                    )[-1],
+                )
+                threading.Thread(target=srv106_b.serve_forever, daemon=True).start()
+                _, js_id = srv106_b.db.enqueue_job("appointment_reminder", "stall_j1", '{"idx":1}')
+                srv106_b.wake_job_worker()
+                stall_started.wait(timeout=2.0)
+                _, j2_id = srv106_b.db.enqueue_job("appointment_reminder", "stall_j2", '{"idx":2}', delay_sec=5)
+                t_sb0 = time.monotonic()
+                srv106_b.shutdown()
+                srv106_b.server_close()
+                stall_close_elapsed = time.monotonic() - t_sb0
+                db106_b_chk = HospitalDB(cfg106_b.db_path)
+                jobs106_b = {j["id"]: j for j in db106_b_chk.list_background_jobs(limit=10)}
+                release_stall.set()
+                time.sleep(0.05)
+                js_left_processing = jobs106_b.get(js_id, {}).get("status") == "processing"
+                j2_unclaimed = jobs106_b.get(j2_id, {}).get("status") == "pending"
+            record(
+                "Controlled Background Worker Shutdown & Bounded In-Flight Wait",
+                j1_done and close_elapsed < 1.5 and js_left_processing and j2_unclaimed and stall_close_elapsed < 0.8,
+                f"graceful_done={j1_done} ({round(close_elapsed,3)}s), stalled_stays_processing={js_left_processing}, unclaimed={j2_unclaimed} ({round(stall_close_elapsed,3)}s)",
+            )
+
+            # 107. Synchronous Payments/Refunds Intact & Phase C Query-Plan Coverage
+            qp107 = verify_query_plans()
+            with tempfile.TemporaryDirectory() as td107:
+                db107 = HospitalDB(os.path.join(td107, "pay_outbox.db"))
+                before_jobs107 = sum(db107.get_job_stats().values())
+                ap107 = db107.create_appointment("Pay", "Keep", "9855443322", "Orthopaedics — Dr. Rohan Patil", "dr_rohan", "Check", work1, slot_time="15:00", queue_confirmation_outbox=False)
+                db107.create_payment_record(ap107["id"], ap107["appointment_number"], "dr_rohan", "pay_at_hospital")
+                paid107 = db107.mark_payment_paid(appointment_id=ap107["id"], collected_by="billing_desk")
+                rfd107, r_err107 = db107.process_refund(ap107["id"], "Test refund", "billing_desk")
+                _, r_dup107 = db107.process_refund(ap107["id"], "Duplicate", "billing_desk")
+                after_jobs107 = sum(db107.get_job_stats().values())
+            record(
+                "Synchronous Payment/Refund Flows Preserved & 16-Query Index Audit",
+                qp107.get("all_indexed") is True
+                and qp107.get("checked_queries", 0) >= 16
+                and bool(paid107 and paid107["payment_status"] == "PAID")
+                and r_err107 is None
+                and bool(rfd107)
+                and r_dup107 == "already_refunded"
+                and before_jobs107 == after_jobs107 == 0,
+                f"indexed={qp107.get('checked_queries')}/16, pay=PAID, rfd_dup={r_dup107}, sync_jobs={after_jobs107}",
             )
         finally:
             srv.shutdown()

@@ -65,6 +65,36 @@ HOT_QUERIES = [
         "SELECT id, admission_number FROM ipd_admissions WHERE status = 'ADMITTED' AND doctor_username = ?",
         ("dr_rohan",),
     ),
+    (
+        "Refund lookup by appointment",
+        "SELECT id, refund_code FROM refunds WHERE appointment_id = ?",
+        (1,),
+    ),
+    (
+        "Monthly refund reporting range scan",
+        "SELECT COUNT(*), COALESCE(SUM(amount_inr), 0) FROM refunds WHERE created_at >= ? AND created_at < ?",
+        (1700000000, 1702592000),
+    ),
+    (
+        "Audit log chronological range scan",
+        "SELECT id, action FROM audit_logs WHERE created_at >= ?",
+        (1700000000,),
+    ),
+    (
+        "Background job expired lease recovery lookup",
+        "SELECT id FROM background_jobs WHERE status = 'processing' AND lease_until <= ?",
+        (1700000000,),
+    ),
+    (
+        "Expired revoked session token cleanup",
+        "SELECT sig_hash FROM revoked_tokens WHERE expires_at < ?",
+        (1700000000,),
+    ),
+    (
+        "Persistent recovery rate limit window lookup",
+        "SELECT COUNT(*) FROM recovery_rate_limits WHERE bucket_key = ? AND created_at_ms > ?",
+        ("forgot_global", 1700000000000),
+    ),
 ]
 
 

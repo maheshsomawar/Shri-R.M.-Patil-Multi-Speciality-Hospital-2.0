@@ -1,6 +1,6 @@
 # Shri R.M. Patil Multi Speciality Hospital & Trauma Care — HMS 2.0
 
-Zero-dependency **Python 3.11 + SQLite WAL + Bounded ThreadPool & BoundedSemaphore** full-stack Hospital Website and Hospital Management System featuring a fast isolated bilingual (`EN / मराठी`) PWA-ready Patient Homepage (`/`, `/manifest.json`), Hospital Visit + Teleconsultation Video Room booking, Check / Join Video Appointment (`POST /api/appointments/check` with paid+doctor-started video link), online payment with `Idempotency-Key` replay guard & WhatsApp opt-in, non-sensitive QR code check-in, role-strict Staff & Doctor Portal (`/staff` with Start/End Video Call controls, optional RFC 6238 TOTP MFA, IPD Ward & Bed Management, SMS/WhatsApp dispatch, `Ctrl+K` Command Palette + per-user password rotation), Hospital Admin Command Center (`/admin`), automated **95-point security & adversarial audit**, **10 SQLite index checks**, and **100–1,500 concurrent-user load testing**.
+Zero-dependency **Python 3.11 + SQLite WAL + Bounded ThreadPool & BoundedSemaphore** full-stack Hospital Website and Hospital Management System featuring a fast isolated bilingual (`EN / मराठी`) PWA-ready Patient Homepage (`/`, `/manifest.json`), Hospital Visit + Teleconsultation Video Room booking, Check / Join Video Appointment (`POST /api/appointments/check` with paid+doctor-started video link), online payment with `Idempotency-Key` replay guard & WhatsApp opt-in, non-sensitive QR code check-in, role-strict Staff & Doctor Portal (`/staff` with Start/End Video Call controls, optional RFC 6238 TOTP MFA, IPD Ward & Bed Management, SMS/WhatsApp dispatch, `Ctrl+K` Command Palette + per-user password rotation), Hospital Admin Command Center (`/admin`), automated **107-point security & adversarial audit**, **16 SQLite index checks**, and **100–1,500 concurrent-user load testing**.
 
 ## Quick Start (Windows 11 / Linux / macOS)
 
@@ -35,7 +35,7 @@ Zero-dependency **Python 3.11 + SQLite WAL + Bounded ThreadPool & BoundedSemapho
    * **Hospital Admin Command Center:** `http://127.0.0.1:8080/admin` (strictly Admin-only: analytics, appointment oversight, audit logs)
    * **Custom 404 Page:** `http://127.0.0.1:8080/test-missing-page`
 
-## Database Schema (Migrations 001–015, `Asia/Kolkata` IST)
+## Database Schema (Migrations 001–016, `Asia/Kolkata` IST)
 - `001_initial_schema`: `users`, `appointments`, `notifications`, `audit_logs`
 - `002_departments_and_doctors`: `departments`, `doctors` (verified Reg. Nos., fees, slot durations)
 - `003_patients_and_patient_links`: `patients` (`PAT-YYYYMMDD-NNN`), `appointments.patient_code`
@@ -51,6 +51,7 @@ Zero-dependency **Python 3.11 + SQLite WAL + Bounded ThreadPool & BoundedSemapho
 - `013_mfa_and_ops_hardening`: `users.totp_secret`, `totp_enabled`, `totp_last_step` (single-use RFC 6238 TOTP MFA) + `privacy_requests.resolved_by`, `resolution_note`
 - `014_teleconsultation_video_rooms`: `appointments.consultation_type` (`in_person` / `video_call`), `video_room_id`, `video_room_active` (paid-only, doctor-started rooms)
 - `015_decommission_pharmacy_and_lab`: deactivates legacy `pharmacist` and `lab_tech` accounts (`users.active = 0`) without dropping historical tables or records
+- `016_durable_jobs_and_security_state`: adds leased outbox columns (`lease_owner`, `lease_until`, `completed_at`, `dead_at`) to `background_jobs`, persistent `revoked_tokens` & `recovery_rate_limits` tables, and secondary reporting/cleanup indexes on `refunds`, `audit_logs`, and `background_jobs`
 
 ## Active Enforced Staff Roles
 `admin`, `doctor`, `receptionist`, `billing`, `nurse` *(self-registered `patient` API accounts also supported; retired `pharmacist` & `lab_tech` accounts are deactivated and blocked from login)*.

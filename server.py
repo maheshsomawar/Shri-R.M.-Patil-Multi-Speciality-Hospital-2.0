@@ -12,13 +12,14 @@ Features & Security Controls:
 - Doctor-scoped Daily & Monthly appointment summaries (GET /api/staff/appointments/summary)
 - Input validation + HTML/XSS sanitization
 - Thread-safe sliding-window rate limiting per IP & endpoint group (including SMS anti-abuse)
-- High-concurrency TCP backlog (request_queue_size=128) + SQLite WAL mode
+- High-concurrency TCP backlog (request_queue_size=512) + SQLite WAL mode
 - Strict CORS allowlist, 7 security headers, static file allowlist + path traversal protection
 """
 
 import base64
 import collections
 import concurrent.futures
+import contextlib
 import csv
 import gzip
 import hashlib
@@ -28,6 +29,7 @@ import io
 import ipaddress
 import json
 import os
+import random
 import re
 import secrets
 import smtplib
@@ -38,7 +40,7 @@ from datetime import datetime
 from email.message import EmailMessage
 from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, Deque, Dict, List, Optional, Tuple, Union
+from typing import Any, Callable, Deque, Dict, List, Optional, Tuple, Union
 from urllib import error as urllib_error, request as urllib_request
 from urllib.parse import parse_qs, quote, urlparse
 
@@ -257,12 +259,19 @@ class SlidingWindowRateLimiter:
 
 
 class TokenSigner:
-    """HMAC-SHA256 signed session tokens with expiration and server-side revocation."""
+    """HMAC-SHA256 signed session tokens with expiration and bounded persistent revocation."""
 
-    def __init__(self, secret_key: str) -> None:
+    def __init__(self, secret_key: str, max_revoked: int = 8192, db: Optional[HospitalDB] = None) -> None:
         self._key = secret_key.encode("utf-8")
         self._revoked_lock = threading.Lock()
+        self._max_revoked = max(1, int(max_revoked))
         self._revoked: Dict[str, int] = {}
+        self._db = db
+
+    @staticmethod
+    def _revocation_fingerprint(sig: str) -> str:
+        """Hash HMAC token signature before persisting so raw signature tags are never stored."""
+        return hashlib.sha256(f"rmp_rev:{sig}".encode("ascii")).hexdigest()
 
     def sign(self, payload: Dict[str, Any], ttl_seconds: int = 3600) -> str:
         body = dict(payload)
@@ -273,34 +282,87 @@ class TokenSigner:
         sig = hmac.new(self._key, b64.encode("ascii"), hashlib.sha256).hexdigest()
         return f"{b64}.{sig}"
 
-    def revoke(self, token: str) -> None:
-        try:
-            _, sig = token.split(".", 1)
-            now = int(time.time())
-            with self._revoked_lock:
-                self._revoked[sig] = now + 3600
-                expired = [k for k, exp in self._revoked.items() if exp < now]
-                for k in expired:
-                    del self._revoked[k]
-        except Exception:
-            pass
-
-    def verify(self, token: str) -> Optional[Dict[str, Any]]:
+    def _decode_signed(self, token: str) -> Optional[Tuple[str, Dict[str, Any]]]:
+        """Verify HMAC signature and decode payload without checking revocation store."""
         try:
             b64, sig = token.split(".", 1)
-            with self._revoked_lock:
-                if sig in self._revoked:
-                    return None
             expected = hmac.new(self._key, b64.encode("ascii"), hashlib.sha256).hexdigest()
             if not hmac.compare_digest(sig, expected):
                 return None
             padded = b64 + "=" * (-len(b64) % 4)
             data = json.loads(base64.urlsafe_b64decode(padded).decode("utf-8"))
-            if int(data.get("exp", 0)) < int(time.time()):
+            if not isinstance(data, dict):
                 return None
-            return data
+            return sig, data
         except Exception:
             return None
+
+    def anonymize_identifier(self, value: str) -> str:
+        """Compute non-reversible keyed short identifier safe for security logs."""
+        return hmac.new(self._key, f"audit:{value}".encode("utf-8"), hashlib.sha256).hexdigest()[:12]
+
+    def revoke_with_status(self, token: str) -> str:
+        """
+        Revoke a signed session token safely without evicting still-valid entries.
+        Returns: 'revoked', 'already_revoked', 'expired', 'invalid', 'capacity_exhausted', or 'store_error'.
+        """
+        parsed = self._decode_signed(token)
+        if not parsed:
+            return "invalid"
+        sig, data = parsed
+        now = int(time.time())
+        exp = int(data.get("exp", 0))
+        if self._db is not None:
+            try:
+                status = self._db.revoke_token_persistent(
+                    self._revocation_fingerprint(sig), exp, self._max_revoked, now_ts=now
+                )
+            except Exception:
+                return "store_error"
+            with self._revoked_lock:
+                for k in [k for k, t_exp in list(self._revoked.items()) if t_exp < now]:
+                    del self._revoked[k]
+                if status == "revoked":
+                    self._revoked[sig] = exp
+            return status
+
+        with self._revoked_lock:
+            expired_sigs = [k for k, t_exp in list(self._revoked.items()) if t_exp < now]
+            for k in expired_sigs:
+                del self._revoked[k]
+            if exp < now:
+                return "expired"
+            if sig in self._revoked:
+                return "already_revoked"
+            if len(self._revoked) >= self._max_revoked:
+                # Fail closed: never evict valid active revocations to free space
+                return "capacity_exhausted"
+            self._revoked[sig] = exp
+            return "revoked"
+
+    def revoke(self, token: str) -> bool:
+        return self.revoke_with_status(token) in ("revoked", "already_revoked", "expired")
+
+    def verify(self, token: str) -> Optional[Dict[str, Any]]:
+        parsed = self._decode_signed(token)
+        if not parsed:
+            return None
+        sig, data = parsed
+        now = int(time.time())
+        if int(data.get("exp", 0)) < now:
+            return None
+        if self._db is not None:
+            try:
+                if self._db.is_token_revoked_persistent(self._revocation_fingerprint(sig)):
+                    return None
+            except Exception:
+                # Fail closed if persistent revocation store check errors
+                return None
+            return data
+        with self._revoked_lock:
+            if sig in self._revoked:
+                return None
+        return data
 
 
 def _is_placeholder_secret(raw_value: str, min_len: int = 32) -> bool:
@@ -440,6 +502,19 @@ class AppConfig:
         self.rate_limit_booking = int(os.environ.get("RATE_LIMIT_BOOKING", "15"))
         self.rate_limit_login = int(os.environ.get("RATE_LIMIT_LOGIN", "10"))
         self.rate_limit_notify = int(os.environ.get("RATE_LIMIT_NOTIFY", "30"))
+        self.max_revoked_tokens = max(1, int(os.environ.get("MAX_REVOKED_TOKENS", "8192")))
+        self.forgot_cooldown_sec = max(1, int(os.environ.get("FORGOT_COOLDOWN_SEC", "120")))
+        self.rate_limit_forgot_global = max(
+            1, int(os.environ.get("RATE_LIMIT_FORGOT_GLOBAL", str(max(30, self.rate_limit_login * 4))))
+        )
+        self.max_notify_queue = max(4, int(os.environ.get("MAX_NOTIFY_QUEUE", "64")))
+        self.job_workers = max(1, min(4, int(os.environ.get("JOB_WORKERS", "1"))))
+        self.job_poll_interval_sec = max(0.05, float(os.environ.get("JOB_POLL_INTERVAL_SEC", "2.0")))
+        self.job_lease_sec = max(5, int(os.environ.get("JOB_LEASE_SEC", "60")))
+        self.job_max_attempts = max(1, int(os.environ.get("JOB_MAX_ATTEMPTS", "5")))
+        self.job_backoff_base_sec = max(1, int(os.environ.get("JOB_BACKOFF_BASE_SEC", "5")))
+        self.job_backoff_max_sec = max(self.job_backoff_base_sec, int(os.environ.get("JOB_BACKOFF_MAX_SEC", "300")))
+        self.job_shutdown_wait_sec = max(0.5, float(os.environ.get("JOB_SHUTDOWN_WAIT_SEC", "5.0")))
         self.staff_passwords = {
             "admin": os.environ.get("ADMIN_PASSWORD", "").strip() or secrets.token_urlsafe(20),
             "dr_rohan": os.environ.get("DR_ROHAN_PASSWORD", "").strip() or secrets.token_urlsafe(20),
@@ -544,7 +619,7 @@ class PublicTTLCache:
             item = self._store.get(key)
             if not item:
                 return None
-            if item[0] < now:
+            if item[0] <= now:
                 self._store.pop(key, None)
                 return None
             return item[1]
@@ -555,7 +630,7 @@ class PublicTTLCache:
             if key in self._store:
                 self._store.pop(key, None)
             elif len(self._store) >= self._max_entries:
-                expired = [k for k, (exp, _) in list(self._store.items()) if exp < now]
+                expired = [k for k, (exp, _) in list(self._store.items()) if exp <= now]
                 for k in expired:
                     self._store.pop(k, None)
                 while len(self._store) >= self._max_entries:
@@ -564,25 +639,438 @@ class PublicTTLCache:
             self._store[key] = (now + self._ttl, value)
 
 
+def _parse_retry_after_header(headers: Any) -> Optional[int]:
+    """Parse integer Retry-After seconds safely (clamped to [1, 3600])."""
+    if not headers:
+        return None
+    raw = str(headers.get("Retry-After", "") or "").strip()
+    if raw.isdigit():
+        return max(1, min(3600, int(raw)))
+    return None
+
+
+def _http_post_json_detailed(url: str, body: Dict[str, Any], headers: Dict[str, str], timeout: float = 4.0) -> Tuple[str, str, Optional[int], str]:
+    """Execute bounded JSON POST outside DB write locks without exposing URLs or secrets in error summaries."""
+    req = urllib_request.Request(
+        url,
+        data=json.dumps(body).encode("utf-8"),
+        headers=headers,
+        method="POST",
+    )
+    try:
+        with urllib_request.urlopen(req, timeout=timeout) as resp:
+            if 200 <= resp.status < 300:
+                return "completed", "sent", None, ""
+            if resp.status == 429 or 500 <= resp.status < 600:
+                return "retry", "gateway_error", _parse_retry_after_header(resp.headers), f"http_{resp.status}"
+            return "permanent_fail", "gateway_error", None, f"http_{resp.status}"
+    except urllib_error.HTTPError as he:
+        ra = _parse_retry_after_header(getattr(he, "headers", None))
+        if he.code == 429 or 500 <= he.code < 600:
+            return "retry", "gateway_error", ra, f"http_{he.code}"
+        return "permanent_fail", "gateway_error", None, f"http_{he.code}"
+    except TimeoutError:
+        return "retry", "gateway_error", None, "network_timeout"
+    except (urllib_error.URLError, ValueError, OSError):
+        return "retry", "gateway_error", None, "network_error"
+
+
+def _send_sms_gateway_detailed(cfg: AppConfig, mobile: str, text: str) -> Tuple[str, str, Optional[int], str]:
+    """Dispatch SMS via configured provider and return (outcome, status, retry_after_sec, safe_error)."""
+    if not (cfg.sms_api_key and not cfg.sms_api_key.startswith("replace_with_")):
+        return "completed", "queued_local", None, ""
+    if cfg.sms_provider == "fast2sms":
+        f2s_body: Dict[str, Any] = {
+            "route": "dlt" if (cfg.msg91_template_id and not cfg.msg91_template_id.startswith("replace_with_")) else "q",
+            "message": text,
+            "language": "english",
+            "flash": 0,
+            "numbers": mobile,
+        }
+        if f2s_body["route"] == "dlt":
+            f2s_body["sender_id"] = cfg.msg91_sender_id
+            f2s_body["template_id"] = cfg.msg91_template_id
+            if cfg.sms_dlt_entity_id and not cfg.sms_dlt_entity_id.startswith("replace_with_"):
+                f2s_body["entity_id"] = cfg.sms_dlt_entity_id
+        return _http_post_json_detailed(
+            "https://www.fast2sms.com/dev/bulkV2",
+            f2s_body,
+            {"authorization": cfg.sms_api_key, "Content-Type": "application/json"},
+            timeout=4.0,
+        )
+    if cfg.sms_provider == "msg91" and cfg.msg91_template_id:
+        return _http_post_json_detailed(
+            "https://control.msg91.com/api/v5/flow/",
+            {
+                "template_id": cfg.msg91_template_id,
+                "short_url": "0",
+                "recipients": [{"mobiles": f"91{mobile}", "message": text}],
+            },
+            {"authkey": cfg.sms_api_key, "Content-Type": "application/json"},
+            timeout=4.0,
+        )
+    return "completed", "sent", None, ""
+
+
+def _send_sms_gateway(cfg: AppConfig, mobile: str, text: str) -> str:
+    """Server-side SMS dispatcher using hidden SMS_GATEWAY_API_KEY env var."""
+    return _send_sms_gateway_detailed(cfg, mobile, text)[1]
+
+
+def _has_real_whatsapp_cfg(cfg: AppConfig) -> bool:
+    tok = cfg.whatsapp_api_token
+    pid = cfg.whatsapp_phone_number_id
+    return bool(
+        tok
+        and "replace_with_" not in tok.lower()
+        and (cfg.whatsapp_provider != "meta" or (pid and "replace_with_" not in pid.lower()))
+    )
+
+
+def _send_whatsapp_gateway_detailed(cfg: AppConfig, mobile: str, text: str) -> Tuple[str, str, Optional[int], str]:
+    """Dispatch WhatsApp alert via configured provider and return (outcome, status, retry_after_sec, safe_error)."""
+    if not _has_real_whatsapp_cfg(cfg):
+        return "completed", "queued_local", None, ""
+    if cfg.whatsapp_provider == "interakt":
+        url = "https://api.interakt.ai/v1/public/message/"
+        body = {
+            "countryCode": "+91",
+            "phoneNumber": mobile,
+            "type": "Template",
+            "template": {
+                "name": cfg.whatsapp_template_name,
+                "languageCode": cfg.whatsapp_template_lang,
+                "bodyValues": [text[:500]],
+            },
+        }
+        headers = {
+            "Authorization": f"Basic {cfg.whatsapp_api_token}",
+            "Content-Type": "application/json",
+        }
+    else:
+        url = f"https://graph.facebook.com/v20.0/{cfg.whatsapp_phone_number_id}/messages"
+        body = {
+            "messaging_product": "whatsapp",
+            "to": f"91{mobile}",
+            "type": "text",
+            "text": {"preview_url": False, "body": text[:1000]},
+        }
+        headers = {
+            "Authorization": f"Bearer {cfg.whatsapp_api_token}",
+            "Content-Type": "application/json",
+        }
+    return _http_post_json_detailed(url, body, headers, timeout=4.0)
+
+
+def _send_email_smtp(cfg: AppConfig, to_email: str, subject: str, body_text: str) -> str:
+    """Send recovery OTP email over TLS SMTP when production SMTP credentials are configured."""
+    if not (
+        cfg.smtp_host
+        and cfg.smtp_user
+        and cfg.smtp_password
+        and "replace_with_" not in cfg.smtp_user.lower()
+        and "replace_with_" not in cfg.smtp_password.lower()
+    ):
+        return "queued_local"
+    try:
+        msg = EmailMessage()
+        msg["From"] = cfg.smtp_user
+        msg["To"] = to_email
+        msg["Subject"] = subject
+        msg.set_content(body_text)
+        ctx = ssl.create_default_context()
+        with smtplib.SMTP(cfg.smtp_host, cfg.smtp_port, timeout=5) as client:
+            client.starttls(context=ctx)
+            client.login(cfg.smtp_user, cfg.smtp_password)
+            client.send_message(msg)
+        return "sent"
+    except Exception:
+        return "smtp_error"
+
+
 class HospitalServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
     request_queue_size = 512
 
-    def __init__(self, server_address, handler_cls, config: AppConfig, db: HospitalDB):
+    def __init__(
+        self,
+        server_address,
+        handler_cls,
+        config: AppConfig,
+        db: HospitalDB,
+        dispatch_override: Optional[
+            Callable[[Dict[str, Any], Optional[Dict[str, Any]]], Tuple[str, str, Optional[int], str]]
+        ] = None,
+        start_job_workers: bool = True,
+    ):
         super().__init__(server_address, handler_cls)
         self.config = config
         self.db = db
-        self.signer = TokenSigner(config.session_secret)
+        self.signer = TokenSigner(config.session_secret, max_revoked=config.max_revoked_tokens, db=db)
         self.rate_limiter = SlidingWindowRateLimiter()
+        self._forgot_account_limiter = SlidingWindowRateLimiter(max_keys=4096)
         self.metrics = MetricsCollector()
         self.public_cache = PublicTTLCache(ttl_sec=30.0)
         self.idempotency_cache = PublicTTLCache(ttl_sec=600.0)
         self._pool = concurrent.futures.ThreadPoolExecutor(max_workers=config.max_workers)
         self._concurrency_sem = threading.BoundedSemaphore(config.max_concurrent_requests)
+        # Separate bounded notification executor prevents deadlocking HTTP request worker threads
+        self._notify_pool = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix="rmp-notify")
+        self._notify_sem = threading.BoundedSemaphore(config.max_notify_queue)
+        self._recovery_lock = threading.Lock()
+        self.recovery_dispatch_stats: Dict[str, int] = {
+            "dispatched": 0,
+            "completed": 0,
+            "suppressed_cooldown": 0,
+            "dropped_queue_full": 0,
+            "sms_attempted": 0,
+            "email_attempted": 0,
+        }
         self._login_failures = BoundedFailureMap(window_sec=300.0, max_failures=5, max_keys=4096)
         self._login_lock = self._login_failures._lock
         self._otp_failures = BoundedFailureMap(window_sec=600.0, max_failures=5, max_keys=4096)
+        self._worker_stop = threading.Event()
+        self._worker_cv = threading.Condition()
+        self._worker_pause_depth = 0
+        self._active_jobs = 0
+        self._worker_id_prefix = f"srv-{os.getpid()}-{secrets.token_hex(4)}"
+        self._dispatch_override: Optional[
+            Callable[[Dict[str, Any], Optional[Dict[str, Any]]], Tuple[str, str, Optional[int], str]]
+        ] = dispatch_override
+        self.outbox_stats_lock = threading.Lock()
+        self.outbox_stats: Dict[str, int] = {"claimed": 0, "completed": 0, "retried": 0, "dead": 0}
+        self._job_threads: List[threading.Thread] = []
+        if start_job_workers:
+            self.start_job_workers()
+
+    def start_job_workers(self) -> None:
+        """Start background outbox worker threads once safely after initialization."""
+        if self._job_threads or self._worker_stop.is_set():
+            return
+        for idx in range(getattr(self.config, "job_workers", 1)):
+            th = threading.Thread(
+                target=self._job_worker_loop,
+                args=(idx,),
+                name=f"rmp-outbox-{idx}",
+                daemon=True,
+            )
+            th.start()
+            self._job_threads.append(th)
+
+    def _record_outbox_stat(self, key: str, delta: int = 1) -> None:
+        with self.outbox_stats_lock:
+            self.outbox_stats[key] = self.outbox_stats.get(key, 0) + delta
+
+    def wake_job_worker(self) -> None:
+        """Signal idle background job worker(s) promptly after transactional commit."""
+        with self._worker_cv:
+            self._worker_cv.notify_all()
+
+    @contextlib.contextmanager
+    def pause_job_worker(self):
+        """Temporarily pause worker claims for deterministic manual queue inspection in tests."""
+        with self._worker_cv:
+            self._worker_pause_depth += 1
+            while self._active_jobs > 0:
+                self._worker_cv.wait(timeout=0.05)
+        try:
+            yield
+        finally:
+            with self._worker_cv:
+                self._worker_pause_depth = max(0, self._worker_pause_depth - 1)
+                self._worker_cv.notify_all()
+
+    def wait_outbox_idle(self, timeout: float = 3.0) -> bool:
+        """Wait bounded time until due pending and in-flight jobs finish or enter delayed retry."""
+        deadline = time.monotonic() + max(0.05, float(timeout))
+        while time.monotonic() < deadline:
+            now_s = int(time.time())
+            try:
+                stats = self.db.get_job_stats()
+                eta = self.db.next_pending_job_eta()
+                with self._worker_cv:
+                    active = self._active_jobs
+                due_pending = eta is not None and eta <= now_s
+                if active == 0 and stats.get("processing", 0) == 0 and not due_pending:
+                    return True
+            except Exception:
+                return False
+            time.sleep(0.015)
+        return False
+
+    def _compute_retry_delay(self, attempts: int, retry_after_sec: Optional[int]) -> int:
+        base_s = max(1, int(getattr(self.config, "job_backoff_base_sec", 5)))
+        max_s = max(base_s, int(getattr(self.config, "job_backoff_max_sec", 300)))
+        exp_delay = min(max_s, base_s * (2 ** max(0, int(attempts) - 1)))
+        jitter = random.uniform(0.0, max(1.0, exp_delay * 0.2))
+        computed = max(1, int(round(exp_delay + jitter)))
+        if retry_after_sec is not None and retry_after_sec > 0:
+            computed = min(max_s, max(computed, int(retry_after_sec)))
+        return computed
+
+    def _execute_outbox_job(self, job: Dict[str, Any]) -> Tuple[str, str, Optional[int], str, Optional[int]]:
+        """Execute a claimed job completely outside DB write transactions."""
+        job_type = str(job.get("job_type", ""))
+        if job_type == "appointment_notification":
+            try:
+                payload = json.loads(job.get("payload_json") or "{}")
+            except Exception:
+                return "permanent_fail", "failed", None, "invalid_payload_json", None
+            appt_id = int(payload.get("appointment_id") or 0)
+            notif_id = int(payload.get("notification_id") or 0)
+            ctx = self.db.get_notification_dispatch_context(appt_id, notif_id)
+            if not ctx:
+                return "permanent_fail", "failed", None, "missing_dispatch_target", notif_id or None
+            if self._dispatch_override is not None:
+                outcome, d_status, retry_after, err_code = self._dispatch_override(job, ctx)
+                return outcome, d_status, retry_after, err_code, notif_id
+            ch = str(ctx.get("channel") or payload.get("channel") or "sms")
+            mobile = str(ctx.get("mobile") or "")
+            body_text = str(ctx.get("body") or "")
+            if ch == "whatsapp":
+                outcome, d_status, retry_after, err_code = _send_whatsapp_gateway_detailed(self.config, mobile, body_text)
+            else:
+                outcome, d_status, retry_after, err_code = _send_sms_gateway_detailed(self.config, mobile, body_text)
+            return outcome, d_status, retry_after, err_code, notif_id
+
+        if job_type == "appointment_reminder":
+            if self._dispatch_override is not None:
+                outcome, d_status, retry_after, err_code = self._dispatch_override(job, None)
+                return outcome, d_status, retry_after, err_code, None
+            return "completed", "processed", None, "", None
+
+        return "permanent_fail", "failed", None, f"unsupported_job_type:{job_type[:32]}", None
+
+    def run_single_outbox_job(self, worker_id: Optional[str] = None) -> bool:
+        """Claim and process at most one due outbox job; returns False if stopping or queue empty."""
+        if self._worker_stop.is_set():
+            return False
+        w_id = worker_id or f"{self._worker_id_prefix}-manual"
+        job = self.db.claim_next_due_job(worker_id=w_id, lease_sec=self.config.job_lease_sec)
+        if not job:
+            return False
+        self._record_outbox_stat("claimed")
+        with self._worker_cv:
+            self._active_jobs += 1
+        try:
+            outcome, d_status, retry_after, err_code, notif_id = self._execute_outbox_job(job)
+            if outcome == "completed":
+                ok_done = self.db.complete_job(
+                    job_id=int(job["id"]),
+                    lease_owner=w_id,
+                    notification_id=notif_id,
+                    delivery_status=d_status,
+                )
+                if ok_done:
+                    self._record_outbox_stat("completed")
+            else:
+                delay_s = self._compute_retry_delay(int(job.get("attempts", 1)), retry_after)
+                res_st = self.db.fail_job_attempt(
+                    job_id=int(job["id"]),
+                    lease_owner=w_id,
+                    error_summary=err_code or "dispatch_failed",
+                    retry_delay_sec=delay_s,
+                    permanent=(outcome == "permanent_fail"),
+                    notification_id=notif_id,
+                )
+                if res_st == "dead":
+                    self._record_outbox_stat("dead")
+                elif res_st == "pending":
+                    self._record_outbox_stat("retried")
+            return True
+        except Exception as exc:
+            delay_s = self._compute_retry_delay(int(job.get("attempts", 1)), None)
+            try:
+                res_st = self.db.fail_job_attempt(
+                    job_id=int(job["id"]),
+                    lease_owner=w_id,
+                    error_summary=type(exc).__name__[:64],
+                    retry_delay_sec=delay_s,
+                )
+                if res_st == "dead":
+                    self._record_outbox_stat("dead")
+                elif res_st == "pending":
+                    self._record_outbox_stat("retried")
+            except Exception:
+                pass
+            return True
+        finally:
+            with self._worker_cv:
+                self._active_jobs = max(0, self._active_jobs - 1)
+                self._worker_cv.notify_all()
+
+    def _job_worker_loop(self, worker_idx: int) -> None:
+        w_id = f"{self._worker_id_prefix}-w{worker_idx}"
+        while not self._worker_stop.is_set():
+            with self._worker_cv:
+                if self._worker_stop.is_set():
+                    break
+                paused = self._worker_pause_depth > 0
+            if paused:
+                with self._worker_cv:
+                    self._worker_cv.wait(timeout=0.05)
+                continue
+            did_work = False
+            try:
+                did_work = self.run_single_outbox_job(worker_id=w_id)
+            except Exception:
+                did_work = False
+            if did_work:
+                continue
+            wait_sec = float(self.config.job_poll_interval_sec)
+            try:
+                eta = self.db.next_pending_job_eta()
+                if eta is not None:
+                    delta = max(0.02, float(eta - time.time()))
+                    if delta < wait_sec:
+                        wait_sec = delta
+            except Exception:
+                pass
+            with self._worker_cv:
+                if self._worker_stop.is_set():
+                    break
+                self._worker_cv.wait(timeout=wait_sec)
+
+    def record_recovery_stat(self, key: str, delta: int = 1) -> None:
+        with self._recovery_lock:
+            self.recovery_dispatch_stats[key] = self.recovery_dispatch_stats.get(key, 0) + delta
+
+    def submit_recovery_dispatch(self, phone: str, email: str, code: str) -> bool:
+        """Schedule bounded asynchronous recovery SMS/email delivery outside request workers."""
+        if not self._notify_sem.acquire(blocking=False):
+            self.record_recovery_stat("dropped_queue_full")
+            return False
+        self.record_recovery_stat("dispatched")
+
+        def _worker() -> None:
+            try:
+                if phone:
+                    self.record_recovery_stat("sms_attempted")
+                    _send_sms_gateway(
+                        self.config,
+                        phone,
+                        f"Shri R.M. Patil Hospital password reset OTP: {code} (valid 10 min).",
+                    )
+                if email:
+                    self.record_recovery_stat("email_attempted")
+                    _send_email_smtp(
+                        self.config,
+                        email,
+                        "Shri R.M. Patil Hospital — Password Reset Code",
+                        f"Your single-use password reset code is: {code}\nThis code expires in 10 minutes.\n",
+                    )
+                self.record_recovery_stat("completed")
+            finally:
+                self._notify_sem.release()
+
+        try:
+            self._notify_pool.submit(_worker)
+            return True
+        except Exception:
+            self._notify_sem.release()
+            self.record_recovery_stat("dropped_queue_full")
+            return False
 
     def process_request(self, request, client_address) -> None:
         request.settimeout(10.0)
@@ -633,10 +1121,19 @@ class HospitalServer(ThreadingHTTPServer):
             self.shutdown_request(request)
 
     def server_close(self) -> None:
-        try:
-            self._pool.shutdown(wait=False, cancel_futures=True)
-        except Exception:
-            pass
+        self._worker_stop.set()
+        with self._worker_cv:
+            self._worker_cv.notify_all()
+        deadline = time.monotonic() + float(getattr(self.config, "job_shutdown_wait_sec", 5.0))
+        for th in self._job_threads:
+            rem = max(0.0, deadline - time.monotonic())
+            if th.is_alive():
+                th.join(timeout=rem)
+        for pool in (self._notify_pool, self._pool):
+            try:
+                pool.shutdown(wait=False, cancel_futures=True)
+            except Exception:
+                pass
         super().server_close()
 
 
@@ -769,62 +1266,8 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
             return None
 
     def _dispatch_sms(self, mobile: str, text: str) -> str:
-        """
-        Server-side SMS dispatcher using hidden SMS_GATEWAY_API_KEY env var.
-        Supports Fast2SMS (SMS_PROVIDER=fast2sms) and MSG91 (SMS_PROVIDER=msg91) over HTTPS;
-        never exposes keys to browser JS and gracefully falls back when unconfigured.
-        """
-        if not self._has_real_sms_key():
-            return "queued_local"
-        if self.cfg.sms_provider == "fast2sms":
-            f2s_body: Dict[str, Any] = {
-                "route": "dlt" if (self.cfg.msg91_template_id and not self.cfg.msg91_template_id.startswith("replace_with_")) else "q",
-                "message": text,
-                "language": "english",
-                "flash": 0,
-                "numbers": mobile,
-            }
-            if f2s_body["route"] == "dlt":
-                f2s_body["sender_id"] = self.cfg.msg91_sender_id
-                f2s_body["template_id"] = self.cfg.msg91_template_id
-                if self.cfg.sms_dlt_entity_id and not self.cfg.sms_dlt_entity_id.startswith("replace_with_"):
-                    f2s_body["entity_id"] = self.cfg.sms_dlt_entity_id
-            payload = json.dumps(f2s_body).encode("utf-8")
-            req = urllib_request.Request(
-                "https://www.fast2sms.com/dev/bulkV2",
-                data=payload,
-                headers={
-                    "authorization": self.cfg.sms_api_key,
-                    "Content-Type": "application/json",
-                },
-                method="POST",
-            )
-            try:
-                with urllib_request.urlopen(req, timeout=4) as resp:
-                    return "sent" if 200 <= resp.status < 300 else "gateway_error"
-            except (urllib_error.URLError, TimeoutError, ValueError):
-                return "gateway_error"
-        if self.cfg.sms_provider == "msg91" and self.cfg.msg91_template_id:
-            payload = json.dumps({
-                "template_id": self.cfg.msg91_template_id,
-                "short_url": "0",
-                "recipients": [{"mobiles": f"91{mobile}", "message": text}],
-            }).encode("utf-8")
-            req = urllib_request.Request(
-                "https://control.msg91.com/api/v5/flow/",
-                data=payload,
-                headers={
-                    "authkey": self.cfg.sms_api_key,
-                    "Content-Type": "application/json",
-                },
-                method="POST",
-            )
-            try:
-                with urllib_request.urlopen(req, timeout=4) as resp:
-                    return "sent" if 200 <= resp.status < 300 else "gateway_error"
-            except (urllib_error.URLError, TimeoutError, ValueError):
-                return "gateway_error"
-        return "sent"
+        """Server-side SMS dispatcher delegating to shared bounded gateway helper."""
+        return _send_sms_gateway(self.cfg, mobile, text)
 
     def _has_real_smtp(self) -> bool:
         return bool(
@@ -836,76 +1279,15 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
         )
 
     def _dispatch_email(self, to_email: str, subject: str, body_text: str) -> str:
-        """Send recovery OTP email over TLS SMTP when production SMTP credentials are configured."""
-        if not self._has_real_smtp():
-            return "queued_local"
-        try:
-            msg = EmailMessage()
-            msg["From"] = self.cfg.smtp_user
-            msg["To"] = to_email
-            msg["Subject"] = subject
-            msg.set_content(body_text)
-            ctx = ssl.create_default_context()
-            with smtplib.SMTP(self.cfg.smtp_host, self.cfg.smtp_port, timeout=5) as client:
-                client.starttls(context=ctx)
-                client.login(self.cfg.smtp_user, self.cfg.smtp_password)
-                client.send_message(msg)
-            return "sent"
-        except Exception:
-            return "smtp_error"
+        """Send email over TLS SMTP delegating to shared SMTP helper."""
+        return _send_email_smtp(self.cfg, to_email, subject, body_text)
 
     def _has_real_whatsapp(self) -> bool:
-        tok = self.cfg.whatsapp_api_token
-        pid = self.cfg.whatsapp_phone_number_id
-        return bool(
-            tok
-            and "replace_with_" not in tok.lower()
-            and (self.cfg.whatsapp_provider != "meta" or (pid and "replace_with_" not in pid.lower()))
-        )
+        return _has_real_whatsapp_cfg(self.cfg)
 
     def _dispatch_whatsapp(self, mobile: str, text: str) -> str:
         """Send WhatsApp patient alert server-side (Meta Cloud API or Interakt); falls back safely locally."""
-        if not self._has_real_whatsapp():
-            return "queued_local"
-        if self.cfg.whatsapp_provider == "interakt":
-            url = "https://api.interakt.ai/v1/public/message/"
-            body = {
-                "countryCode": "+91",
-                "phoneNumber": mobile,
-                "type": "Template",
-                "template": {
-                    "name": self.cfg.whatsapp_template_name,
-                    "languageCode": self.cfg.whatsapp_template_lang,
-                    "bodyValues": [text[:500]],
-                },
-            }
-            headers = {
-                "Authorization": f"Basic {self.cfg.whatsapp_api_token}",
-                "Content-Type": "application/json",
-            }
-        else:
-            url = f"https://graph.facebook.com/v20.0/{self.cfg.whatsapp_phone_number_id}/messages"
-            body = {
-                "messaging_product": "whatsapp",
-                "to": f"91{mobile}",
-                "type": "text",
-                "text": {"preview_url": False, "body": text[:1000]},
-            }
-            headers = {
-                "Authorization": f"Bearer {self.cfg.whatsapp_api_token}",
-                "Content-Type": "application/json",
-            }
-        req = urllib_request.Request(
-            url,
-            data=json.dumps(body).encode("utf-8"),
-            headers=headers,
-            method="POST",
-        )
-        try:
-            with urllib_request.urlopen(req, timeout=4) as resp:
-                return "sent" if 200 <= resp.status < 300 else "gateway_error"
-        except (urllib_error.URLError, TimeoutError, ValueError):
-            return "gateway_error"
+        return _send_whatsapp_gateway_detailed(self.cfg, mobile, text)[1]
 
     def _mint_session_cookie(
         self, username: str, full_name: str, role: str, epoch: int = 1
@@ -984,6 +1366,8 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
         payload: Dict[str, Any],
         extra_headers: Optional[Dict[str, str]] = None,
     ) -> None:
+        if status >= 400:
+            self._drain_unread_small_body()
         self.server.metrics.record(status)  # type: ignore[attr-defined]
         body = json.dumps(payload).encode("utf-8")
         self.send_response(status)
@@ -1012,6 +1396,7 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
 
     def _guard_request(self, path: str) -> bool:
         """Enforce CRLF/null-byte rejection, Host-header hygiene, and 410 Gone on retired modules."""
+        self._body_consumed = False
         raw_target = self.path or ""
         raw_lower = raw_target.lower()
         if any(tok in raw_lower for tok in ("\r", "\n", "\x00", "%0d", "%0a", "%00")):
@@ -1026,7 +1411,30 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
             return False
         return True
 
+    def _drain_unread_small_body(self) -> None:
+        """Drain small buffered request bodies before early 4xx/5xx closes to avoid Windows TCP RST (WinError 10053)."""
+        if getattr(self, "_body_consumed", False):
+            return
+        self._body_consumed = True
+        try:
+            length = int(self.headers.get("Content-Length", "0") or "0")
+        except ValueError:
+            return
+        if 0 < length <= 128 * 1024:
+            self.close_connection = True
+            try:
+                self.connection.settimeout(0.25)
+                self.rfile.read(length)
+            except Exception:
+                pass
+            finally:
+                try:
+                    self.connection.settimeout(10.0)
+                except Exception:
+                    pass
+
     def _drain_oversized_body(self, length: int) -> None:
+        self._body_consumed = True
         self.close_connection = True
         if 0 < length <= 128 * 1024:
             try:
@@ -1048,6 +1456,7 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
         if length <= 0:
             return None, "Payload size out of allowed bounds"
         raw = self.rfile.read(length)
+        self._body_consumed = True
         try:
             data = json.loads(raw.decode("utf-8"))
             if not isinstance(data, dict):
@@ -1169,20 +1578,22 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/public/info":
-            cached = self.server.public_cache.get("public_info")  # type: ignore[attr-defined]
+            today_s = ist_today()
+            cache_key = f"public_info:{today_s}"
+            cached = self.server.public_cache.get(cache_key)  # type: ignore[attr-defined]
             if cached is not None:
                 self._send_json(200, cached, extra_headers={"X-Cache": "HIT"})
                 return
             payload = {
                 "hospital": "Shri R.M. Patil Multi Speciality Hospital & Trauma Care",
                 "timezone": "Asia/Kolkata",
-                "today_ist": ist_today(),
+                "today_ist": today_s,
                 "address": "Manu-Madhav Plaza, SBI Bank Building, Near Old Bus Stand, Chakur, Dist. Latur, Maharashtra",
                 "phones": ["02381-299133", "94217 62599"],
                 "departments": self.db.list_departments(),
                 "doctors": self.db.list_doctors(),
             }
-            self.server.public_cache.set("public_info", payload)  # type: ignore[attr-defined]
+            self.server.public_cache.set(cache_key, payload)  # type: ignore[attr-defined]
             self._send_json(200, payload, extra_headers={"X-Cache": "MISS"})
             return
 
@@ -1929,12 +2340,19 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
             return
 
         if not path.startswith("/api/") and "text/html" in self.headers.get("Accept", "").lower():
-            not_found_path = os.path.realpath(os.path.join(PUBLIC_DIR, "404.html"))
-            if os.path.isfile(not_found_path):
-                with open(not_found_path, "rb") as fh:
-                    nf_bytes = fh.read()
+            public_root = os.path.realpath(PUBLIC_DIR)
+            not_found_path = os.path.realpath(os.path.join(public_root, "404.html"))
+            if not_found_path.startswith(public_root + os.sep) and os.path.isfile(not_found_path):
+                raw_nf, gz_nf, _ = _load_cached_static(
+                    not_found_path, compressible=True, min_gzip_bytes=1024, compresslevel=5
+                )
+                use_gzip = "gzip" in self.headers.get("Accept-Encoding", "").lower() and gz_nf is not None
+                nf_bytes = gz_nf if use_gzip else raw_nf
                 self.send_response(404)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
+                if use_gzip:
+                    self.send_header("Content-Encoding", "gzip")
+                    self.send_header("Vary", "Accept-Encoding")
                 self.send_header("Content-Length", str(len(nf_bytes)))
                 self.send_header("Cache-Control", "no-store, private")
                 self._apply_security_headers(is_api=False)
@@ -2071,14 +2489,30 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
 
         if path == "/api/auth/logout":
             raw_cookie = self.headers.get("Cookie", "")
+            session_token: Optional[str] = None
             if raw_cookie:
                 jar = cookies.SimpleCookie()
                 try:
                     jar.load(raw_cookie)
-                    if "rmp_session" in jar:
-                        self.signer.revoke(jar["rmp_session"].value)
+                    if "rmp_session" in jar and jar["rmp_session"].value:
+                        session_token = jar["rmp_session"].value
                 except Exception:
-                    pass
+                    session_token = None
+            if session_token is not None:
+                rev_status = self.signer.revoke_with_status(session_token)
+                if rev_status in ("capacity_exhausted", "store_error"):
+                    audit_tag = "LOGOUT_REVOCATION_CAPACITY" if rev_status == "capacity_exhausted" else "LOGOUT_REVOCATION_UNAVAILABLE"
+                    self.db.log_audit("auth", audit_tag, self._client_ip(), 503)
+                    self._send_json(
+                        503,
+                        {"error": "Session revocation store is unavailable or at capacity. Please retry logout shortly."},
+                        extra_headers={"Retry-After": "60"},
+                    )
+                    return
+                if rev_status == "invalid":
+                    self.db.log_audit("auth", "LOGOUT_INVALID_TOKEN", self._client_ip(), 400)
+                    self._send_json(400, {"error": "Invalid session token."})
+                    return
             clear_cookie = "rmp_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"
             if self.cfg.secure_cookies:
                 clear_cookie += "; Secure"
@@ -2203,6 +2637,8 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                     slot_time=raw_slot,
                     whatsapp_opt_in=whatsapp_opt_in,
                     consultation_type=raw_ctype,
+                    queue_confirmation_outbox=True,
+                    max_attempts=self.cfg.job_max_attempts,
                 )
             except SlotConflictError as exc:
                 self._send_json(409, {"error": str(exc)})
@@ -2224,46 +2660,18 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 provider_order_id=rzp_order_id,
             )
 
-            # Automatic Confirmation Text Message (SMS) with Appointment Number
-            sms_text = (
-                f"Shri R.M. Patil Hospital, Chakur: Dear {first_name} {last_name}, "
-                f"your appointment is booked! Appointment No: {record['appointment_number']} | "
-                f"Date: {valid_date} | {department}. Helpline: 02381-299133."
-            )
-            delivery_status = self._dispatch_sms(raw_mobile, sms_text)
-            sms_record = self.db.create_notification(
-                appointment_id=int(record["id"]),
-                appointment_number=record["appointment_number"],
-                doctor_username=doctor_username,
-                recipient_mobile=raw_mobile,
-                notification_type="booking_confirmation",
-                body=sms_text,
-                delivery_status=delivery_status,
-                sent_by="system",
-                channel="sms",
-            )
-            wa_record = None
-            if whatsapp_opt_in:
-                wa_status = self._dispatch_whatsapp(raw_mobile, sms_text)
-                wa_record = self.db.create_notification(
-                    appointment_id=int(record["id"]),
-                    appointment_number=record["appointment_number"],
-                    doctor_username=doctor_username,
-                    recipient_mobile=raw_mobile,
-                    notification_type="booking_whatsapp",
-                    body=sms_text,
-                    delivery_status=wa_status,
-                    sent_by="system",
-                    channel="whatsapp",
-                )
+            outbox = record.pop("_outbox_notifications", {})
+            sms_record = outbox.get("sms") or {}
+            wa_record = outbox.get("whatsapp")
             self.db.log_audit(
                 "public",
                 f"BOOK_APPOINTMENT:{record['appointment_number']}",
                 self._client_ip(),
                 201,
             )
+            self.server.wake_job_worker()  # type: ignore[attr-defined]
             booking_response = {
-                "message": "Appointment confirmed & confirmation SMS processed",
+                "message": "Appointment confirmed & confirmation SMS queued",
                 "appointment": {
                     "id": record["id"],
                     "appointment_number": record["appointment_number"],
@@ -2280,8 +2688,8 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 "payment": payment_rec,
                 "confirmation_sms": {
                     "to": raw_mobile,
-                    "status": sms_record["delivery_status"],
-                    "text": sms_record["body"],
+                    "status": sms_record.get("delivery_status", "queued"),
+                    "text": sms_record.get("body", ""),
                 },
             }
             if wa_record:
@@ -2383,6 +2791,7 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(400, {"error": "Payload size out of bounds"})
                 return
             raw_bytes = self.rfile.read(length)
+            self._body_consumed = True
             sig_hdr = self.headers.get("X-Razorpay-Signature", "").strip()
             expected_wh = hmac.new(
                 self.cfg.razorpay_webhook_secret.encode("utf-8"),
@@ -3067,9 +3476,28 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
             self._send_json(200, {"message": "Recovery email and phone saved"})
             return
 
-        # Forgot Password (Rate-limited; verifies registered Gmail or phone; never leaks account existence or OTP)
+        # Forgot Password (IP + persistent global/account cooldown; anonymized logs; non-persisted async OTP dispatch)
         if path == "/api/auth/forgot-password":
             if not self._check_rate_limit("login", self.cfg.rate_limit_login, 60.0):
+                return
+            try:
+                ok_glob, retry_glob = self.db.consume_recovery_rate_limit(
+                    "forgot_global", self.cfg.rate_limit_forgot_global, 60.0
+                )
+            except Exception:
+                self._send_json(
+                    503,
+                    {"error": "Password recovery service is temporarily unavailable."},
+                    extra_headers={"Retry-After": "60"},
+                )
+                return
+            if not ok_glob:
+                self.db.log_audit("recovery", "PASSWORD_RESET_GLOBAL_THROTTLE", self._client_ip(), 429)
+                self._send_json(
+                    429,
+                    {"error": "Too many recovery requests. Please try again shortly."},
+                    extra_headers={"Retry-After": str(retry_glob)},
+                )
                 return
             body, err = self._read_json_body()
             if err or body is None:
@@ -3078,21 +3506,34 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
             username = str(body.get("username", "")).strip().lower()
             email = str(body.get("email", "")).strip().lower()
             phone = normalize_indian_mobile(str(body.get("phone", "")))
-            if not username or (not email and not phone):
+            if not username or len(username) > 64 or (not email and not phone):
                 self._send_json(400, {"error": "Username and registered Gmail or phone number are required."})
                 return
-            code = self.db.create_password_reset_code(username, email=email, phone=phone)
+            generic_msg = {"message": "If the username and recovery email/phone match, a 6-digit reset code has been dispatched."}
+            # Persistent cooldown applied uniformly per keyed account hash independent of peer IP or server restart
+            acct_bucket = f"acct:{self.signer.anonymize_identifier(f'fp:{username}')}"
+            try:
+                acct_allowed, _ = self.db.consume_recovery_rate_limit(
+                    acct_bucket, 1, float(self.cfg.forgot_cooldown_sec)
+                )
+            except Exception:
+                self._send_json(
+                    503,
+                    {"error": "Password recovery service is temporarily unavailable."},
+                    extra_headers={"Retry-After": "60"},
+                )
+                return
+            if not acct_allowed:
+                self.server.record_recovery_stat("suppressed_cooldown")  # type: ignore[attr-defined]
+                self.db.log_audit("recovery", "PASSWORD_RESET_REQUESTED", self._client_ip(), 200)
+                self._send_json(200, generic_msg)
+                return
+            code = self.db.create_password_reset_code(
+                username, email=email, phone=phone, audit_ip=self._client_ip()
+            )
             if code:
-                if phone:
-                    self._dispatch_sms(phone, f"Shri R.M. Patil Hospital password reset OTP: {code} (valid 10 min).")
-                if email:
-                    self._dispatch_email(
-                        email,
-                        "Shri R.M. Patil Hospital — Password Reset Code",
-                        f"Your single-use password reset code is: {code}\nThis code expires in 10 minutes.\n",
-                    )
-                self.db.log_audit(username, "PASSWORD_RESET_REQUESTED", self._client_ip(), 200)
-            self._send_json(200, {"message": "If the username and recovery email/phone match, a 6-digit reset code has been dispatched."})
+                self.server.submit_recovery_dispatch(phone=phone, email=email, code=code)  # type: ignore[attr-defined]
+            self._send_json(200, generic_msg)
             return
 
         # Reset Password with 6-Digit Recovery Code (Single-use, 10-min expiry, scrypt hashed, OTP lockout)
@@ -3113,9 +3554,10 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
             if pw_err:
                 self._send_json(400, {"error": pw_err})
                 return
+            anon_actor = f"rec_{self.signer.anonymize_identifier(username)}"
             now_m = time.monotonic()
             if self.server._otp_failures.is_locked(username, now_m):  # type: ignore[attr-defined]
-                self.db.log_audit(username, "PASSWORD_RESET_LOCKED", self._client_ip(), 429)
+                self.db.log_audit(anon_actor, "PASSWORD_RESET_LOCKED", self._client_ip(), 429)
                 self._send_json(
                     429,
                     {"error": "Too many invalid recovery code attempts. Request a new code after 10 minutes."},
@@ -3128,19 +3570,19 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 if fails >= 5:
                     # Burn active unused tokens in SQLite so guessed/leaked codes cannot outlive memory lockout
                     self.db.invalidate_password_reset_tokens(username)
-                    self.db.log_audit(username, "PASSWORD_RESET_LOCKED", self._client_ip(), 429)
+                    self.db.log_audit(anon_actor, "PASSWORD_RESET_LOCKED", self._client_ip(), 429)
                     self._send_json(
                         429,
                         {"error": "Too many invalid recovery code attempts. Recovery code invalidated; request a new code after 10 minutes."},
                         extra_headers={"Retry-After": "600"},
                     )
                     return
-                self.db.log_audit(username, "PASSWORD_RESET_FAILED", self._client_ip(), 400)
+                self.db.log_audit(anon_actor, "PASSWORD_RESET_FAILED", self._client_ip(), 400)
                 self._send_json(400, {"error": "Invalid or expired recovery code."})
                 return
             self.server._login_failures.clear(username)  # type: ignore[attr-defined]
             self.server._otp_failures.clear(username)  # type: ignore[attr-defined]
-            self.db.log_audit(username, "PASSWORD_RESET_SUCCESS", self._client_ip(), 200)
+            self.db.log_audit(anon_actor, "PASSWORD_RESET_SUCCESS", self._client_ip(), 200)
             self._send_json(200, {"message": "Password updated successfully. Please sign in with your new password."})
             return
 
@@ -3359,31 +3801,27 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 f"Appt {appt['appointment_number']}: {clean_note}"
             )
             targets = ("sms", "whatsapp") if channel == "both" else (channel,)
-            saved_notes = []
-            for ch in targets:
-                d_status = self._dispatch_whatsapp(appt["mobile"], msg_body) if ch == "whatsapp" else self._dispatch_sms(appt["mobile"], msg_body)
-                saved_notes.append(
-                    self.db.create_notification(
-                        appointment_id=int(appt["id"]),
-                        appointment_number=appt["appointment_number"],
-                        doctor_username=appt["doctor_username"],
-                        recipient_mobile=appt["mobile"],
-                        notification_type="doctor_notification",
-                        body=msg_body,
-                        delivery_status=d_status,
-                        sent_by=session["username"],
-                        channel=ch,
-                    )
-                )
+            saved_notes = self.db.enqueue_staff_notification_outbox(
+                appointment_id=int(appt["id"]),
+                appointment_number=appt["appointment_number"],
+                doctor_username=appt["doctor_username"],
+                recipient_mobile=appt["mobile"],
+                notification_type="doctor_notification",
+                body=msg_body,
+                sent_by=session["username"],
+                channels=targets,
+                max_attempts=self.cfg.job_max_attempts,
+            )
             self.db.log_audit(
                 session["username"],
                 f"SEND_NOTIFICATION:{channel.upper()}:{appt['appointment_number']}",
                 self._client_ip(),
                 201,
             )
+            self.server.wake_job_worker()  # type: ignore[attr-defined]
             self._send_json(
                 201,
-                {"message": "Notification sent", "notification": saved_notes[0], "notifications": saved_notes},
+                {"message": "Notification queued for reliable delivery", "notification": saved_notes[0], "notifications": saved_notes},
             )
             return
 
@@ -3600,7 +4038,13 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
 
-def create_server(config: Optional[AppConfig] = None) -> HospitalServer:
+def create_server(
+    config: Optional[AppConfig] = None,
+    dispatch_override: Optional[
+        Callable[[Dict[str, Any], Optional[Dict[str, Any]]], Tuple[str, str, Optional[int], str]]
+    ] = None,
+    start_job_workers: bool = True,
+) -> HospitalServer:
     cfg = config or AppConfig()
     if getattr(cfg, "strict_startup", False):
         violations = cfg.validate_production_startup()
@@ -3608,7 +4052,14 @@ def create_server(config: Optional[AppConfig] = None) -> HospitalServer:
             raise RuntimeError("STRICT_STARTUP aborted server boot: " + "; ".join(violations))
     db = HospitalDB(cfg.db_path)
     db.seed_default_staff(cfg.staff_passwords)
-    return HospitalServer((cfg.host, cfg.port), HospitalRequestHandler, cfg, db)
+    return HospitalServer(
+        (cfg.host, cfg.port),
+        HospitalRequestHandler,
+        cfg,
+        db,
+        dispatch_override=dispatch_override,
+        start_job_workers=start_job_workers,
+    )
 
 
 if __name__ == "__main__":
