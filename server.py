@@ -640,6 +640,38 @@ class HospitalServer(ThreadingHTTPServer):
         super().server_close()
 
 
+_STATIC_FILE_CACHE: Dict[Tuple[str, int, int], Tuple[int, int, bytes, Optional[bytes], str]] = {}
+_STATIC_CACHE_LOCK = threading.Lock()
+
+
+def _load_cached_static(
+    target: str,
+    compressible: bool,
+    min_gzip_bytes: int = 512,
+    compresslevel: int = 6,
+) -> Tuple[bytes, Optional[bytes], str]:
+    """Read, ETag-hash, and optionally gzip-compress allowlisted static files once per (mtime_ns, size)."""
+    st = os.stat(target)
+    cache_key = (target, min_gzip_bytes if compressible else 0, compresslevel if compressible else 0)
+    with _STATIC_CACHE_LOCK:
+        hit = _STATIC_FILE_CACHE.get(cache_key)
+        if hit and hit[0] == st.st_mtime_ns and hit[1] == st.st_size:
+            return hit[2], hit[3], hit[4]
+    with open(target, "rb") as fh:
+        raw_data = fh.read()
+    etag = f'"{hashlib.sha256(raw_data).hexdigest()[:16]}"'
+    gz_data = (
+        gzip.compress(raw_data, compresslevel=compresslevel)
+        if (compressible and len(raw_data) > min_gzip_bytes)
+        else None
+    )
+    with _STATIC_CACHE_LOCK:
+        if cache_key not in _STATIC_FILE_CACHE and len(_STATIC_FILE_CACHE) >= 64:
+            _STATIC_FILE_CACHE.pop(next(iter(_STATIC_FILE_CACHE)), None)
+        _STATIC_FILE_CACHE[cache_key] = (st.st_mtime_ns, st.st_size, raw_data, gz_data, etag)
+    return raw_data, gz_data, etag
+
+
 class HospitalRequestHandler(BaseHTTPRequestHandler):
     def version_string(self) -> str:
         return "HospitalWeb"
@@ -1867,9 +1899,9 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
             if not target.startswith(assets_root + os.sep) or not os.path.isfile(target):
                 self._send_json(404, {"error": "Not found"})
                 return
-            with open(target, "rb") as fh:
-                raw_data = fh.read()
-            etag = f'"{hashlib.sha256(raw_data).hexdigest()[:16]}"'
+            raw_data, gz_data, etag = _load_cached_static(
+                target, compressible=compressible, min_gzip_bytes=512, compresslevel=6
+            )
             if self.headers.get("If-None-Match", "").strip() == etag:
                 self.send_response(304)
                 self.send_header("ETag", etag)
@@ -1877,8 +1909,8 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
                 self._apply_security_headers(is_api=False)
                 self.end_headers()
                 return
-            use_gzip = compressible and "gzip" in self.headers.get("Accept-Encoding", "").lower() and len(raw_data) > 512
-            payload_bytes = gzip.compress(raw_data, compresslevel=6) if use_gzip else raw_data
+            use_gzip = compressible and "gzip" in self.headers.get("Accept-Encoding", "").lower() and gz_data is not None
+            payload_bytes = gz_data if use_gzip else raw_data
             self.send_response(200)
             self.send_header("Content-Type", mime_type)
             self.send_header("ETag", etag)
@@ -3537,10 +3569,9 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
         if not target.startswith(os.path.realpath(PUBLIC_DIR) + os.sep) or not os.path.isfile(target):
             self._send_json(404, {"error": "Not found"})
             return
-        with open(target, "rb") as fh:
-            raw_data = fh.read()
-
-        etag = f'"{hashlib.sha256(raw_data).hexdigest()[:16]}"'
+        raw_data, gz_data, etag = _load_cached_static(
+            target, compressible=True, min_gzip_bytes=1024, compresslevel=5
+        )
         if not no_store and self.headers.get("If-None-Match", "").strip() == etag:
             self.send_response(304)
             self.send_header("ETag", etag)
@@ -3549,8 +3580,8 @@ class HospitalRequestHandler(BaseHTTPRequestHandler):
             self.end_headers()
             return
 
-        use_gzip = "gzip" in self.headers.get("Accept-Encoding", "").lower() and len(raw_data) > 1024
-        data = gzip.compress(raw_data, compresslevel=5) if use_gzip else raw_data
+        use_gzip = "gzip" in self.headers.get("Accept-Encoding", "").lower() and gz_data is not None
+        data = gz_data if use_gzip else raw_data
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         if use_gzip:
